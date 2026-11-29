@@ -9,3 +9,55 @@ test('viewport requires actual PostGIS; missing data is never fabricated',async(
  const db=openDb(undefined,':memory:'),store=new Store(db);await store.init();const app=await buildApp(store);
  try{assert.equal((await app.inject('/v1/map/shelters?bbox=14,49,25,55&zoom=5')).statusCode,503);assert.equal((await app.inject('/v1/map/shelters')).statusCode,400);}finally{await app.close();await db.close();}
 });
+
+test('Polish warning map includes only current official alerts with mapped scope',async()=>{
+ const db=openDb(undefined,':memory:'),store=new Store(db);
+ await store.init();
+ const app=await buildApp(store);
+ const now=Date.now();
+ const warning = {
+  title:'Ostrzeżenie testowe',
+  description:'Opis ostrzeżenia',
+  eventType:'WEATHER',
+  severity:'HIGH',
+  lifecycle:'ACTIVE',
+  verification:'CONFIRMED',
+  messageContext:'ACTUAL',
+  regions:['04'],
+  geographicScope:'REGIONAL',
+  publishedAt:null,
+  retrievedAt:new Date(now).toISOString(),
+  validFrom:new Date(now-60_000).toISOString(),
+  validTo:new Date(now+60_000).toISOString(),
+  sources:[{id:'IMGW_METEO',name:'IMGW-PIB',url:'https://danepubliczne.imgw.pl/',tier:1}],
+  instructions:[],
+  officialWarning:true,
+  reviewed:false,
+  revision:1,
+  correction:null,
+  latitude:null,
+  longitude:null,
+  areaPrecision:'PROVINCE_SUBSET',
+  locationText:'TERYT: 0401',
+ } as const;
+ const {eventSchema}=await import('../src/domain.js');
+ try{
+  for(const event of [
+   {...warning,id:'eligible'},
+   {...warning,id:'missing-area',locationText:'Zlewnia rzeki'},
+   {...warning,id:'demo',isDemo:true},
+   {...warning,id:'exercise',messageContext:'EXERCISE'},
+   {...warning,id:'expired',validTo:new Date(now-30_000).toISOString()},
+   {...warning,id:'cancelled'},
+   {...warning,id:'cancelled',lifecycle:'CANCELLED'},
+  ])await store.put(eventSchema.parse(event));
+  const response=await app.inject('/v1/map/polish-warnings');
+  assert.equal(response.statusCode,200);
+  assert.equal(response.json().regionId,'PL');
+  assert.deepEqual(response.json().events.map((e:{id:string})=>e.id),['eligible']);
+  assert.equal(response.json().events[0].locationText,'TERYT: 0401');
+ }finally{
+  await app.close();
+  await db.close();
+ }
+});

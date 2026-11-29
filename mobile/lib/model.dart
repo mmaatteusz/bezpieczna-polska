@@ -1,5 +1,6 @@
 import 'ukraine.dart';
 import 'neptun.dart';
+import 'neptun_warnings.dart';
 import 'radiation.dart';
 
 import 'dart:async';
@@ -732,6 +733,44 @@ class DataRepository {
     return result;
   }
 
+  String get polishWarningMapCacheKey => 'map-warnings:$api';
+
+  PolishWarningMapData? cachedPolishWarningMap() {
+    try {
+      final raw = prefs.getString(polishWarningMapCacheKey);
+      return raw == null ? null : PolishWarningMapData.parse(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<PolishWarningMapData> refreshPolishWarningMap() async {
+    final ticket = _generation, key = polishWarningMapCacheKey, u = _apiUri();
+    final response = await _get(
+      u.replace(path: '${u.path}/v1/map/polish-warnings'),
+    );
+    if (response.statusCode != 200) _responseFailure(response);
+    if (response.bodyBytes.length > 1024 * 1024) {
+      throw const ApiFailure(ApiFailureKind.invalidResponse);
+    }
+    late final PolishWarningMapData result;
+    late final String raw;
+    try {
+      raw = utf8.decode(response.bodyBytes);
+      result = PolishWarningMapData.parse(raw);
+    } catch (_) {
+      throw const ApiFailure(ApiFailureKind.invalidResponse);
+    }
+    if (ticket != _generation) throw StateError('Konfiguracja zmieniona');
+    for (final other in prefs.getKeys().where(
+      (k) => k.startsWith('map-warnings:') && k != key,
+    )) {
+      await prefs.remove(other);
+    }
+    if (prefs.getString(key) != raw) await prefs.setString(key, raw);
+    return result;
+  }
+
   String get neptunCacheKey => 'neptun:$api';
   NeptunData? cachedNeptun() {
     try {
@@ -996,7 +1035,8 @@ class DataRepository {
                   k.startsWith('snapshot:') ||
                   k.startsWith('seen:') ||
                   k.startsWith('shelters:') ||
-                  k.startsWith('map:'),
+                  k.startsWith('map:') ||
+                  k.startsWith('map-warnings:'),
             )
             .toList()) {
       await prefs.remove(k);
