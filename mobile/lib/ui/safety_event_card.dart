@@ -349,14 +349,7 @@ class SafetyEventCard extends StatelessWidget {
 
   String _timeLabel() => safetyEventTimeLabel(event);
 
-  String? _firstInstruction() {
-    final raw = event.data['instructions'];
-    if (raw is! List) return null;
-    for (final item in raw) {
-      if (item is String && item.trim().isNotEmpty) return item.trim();
-    }
-    return null;
-  }
+  String? _firstInstruction() => event.instructions.firstOrNull;
 
   String _groupedBadgeLabel(int count) {
     final lastTwo = count % 100;

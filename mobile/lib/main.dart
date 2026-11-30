@@ -363,7 +363,15 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     if (!mounted || target != region) return;
     setState(() {
       offlinePackageData = package;
-      if (!online && fallback != null) snapshot = fallback;
+      final current = snapshot;
+      if (!online &&
+          fallback != null &&
+          (current == null ||
+              DateTime.parse(fallback.data['serverTime'] as String).isAfter(
+                DateTime.parse(current.data['serverTime'] as String),
+              ))) {
+        snapshot = fallback;
+      }
     });
   }
 
@@ -388,7 +396,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (mounted && ticket == generation) {
         setState(() {
           online = false;
-          error = apiFailureMessage(failure);
+          error = apiFailureMessage(
+            failure is FormatException
+                ? const ApiFailure(ApiFailureKind.invalidResponse)
+                : failure,
+          );
         });
         await loadOffline();
       }
@@ -836,6 +848,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           visitedPages.contains(2)
               ? AlertsScreen(
                   events: events,
+                  checking: loading && snapshot == null,
+                  current:
+                      online &&
+                      dashboardSourcesFresh(snapshot, region, DateTime.now()),
+                  hasSavedData: !online && snapshot != null,
+                  historyLimited: snapshot?.data['historyLimited'] == true,
+                  error: error,
                   onOpenEvent: details,
                   onRefresh: startupSync,
                 )
@@ -848,6 +867,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   region: region,
                   openLink: openLink,
                   call112: call112,
+                  pushManager: widget.pushManager,
                   onWatchedLocationsChanged:
                       widget.pushManager?.syncCurrentPreferences,
                 )

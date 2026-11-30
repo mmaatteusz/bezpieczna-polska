@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 
+import 'map_interaction.dart';
 import 'model.dart';
 import 'offline_repository.dart';
 import 'shelters.dart';
@@ -273,6 +274,16 @@ class _ShelterPanelState extends State<ShelterPanel> {
                   '${item.distanceLabel} • ${item.point.data["municipality"]}\n${item.point.availability}',
                 ),
                 isThreeLine: true,
+                trailing: TextButton(
+                  onPressed: () => widget.openLink(
+                    shelterNavigationUrl(
+                      latitude: (item.point.data['latitude'] as num).toDouble(),
+                      longitude: (item.point.data['longitude'] as num)
+                          .toDouble(),
+                    ),
+                  ),
+                  child: const Text('Nawiguj'),
+                ),
               ),
             ),
           ),

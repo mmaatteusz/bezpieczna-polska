@@ -18,11 +18,12 @@ class PolishWarningMapData {
 
   const PolishWarningMapData(this.events, this.sources);
 
-  factory PolishWarningMapData.parse(String text) {
+  factory PolishWarningMapData.parse(String text, {bool overview = false}) {
     final data = jsonDecode(text);
     if (data is! Map ||
         data['schemaVersion'] != 1 ||
         data['regionId'] != 'PL' ||
+        (overview && data['mode'] != 'overview') ||
         data['events'] is! List ||
         data['sources'] is! List) {
       throw const FormatException('Niepoprawna warstwa polskich ostrzeżeń');

@@ -1,3 +1,4 @@
+import {choosePrimary} from './correlation.js';
 import {operationalMetrics} from './operations.js';
 import {ukraineSnapshot,isUa} from './ukraine.js';
 import {neptunSnapshot,neptunTrackSchema} from './neptun.js';
@@ -38,20 +39,26 @@ export async function buildApp(store:Store,adminToken?:string,push?:PushService,
  app.get('/v1/ukraine',async()=>ukraineSnapshot(store));
  app.get('/v1/layers/ukraine.geojson',async()=>{const s=await ukraineSnapshot(store);return {...s.map,metadata:{coverage:s.coverage,sourceHealth:s.sourceHealth,validUntil:s.validUntil}};});
  app.get('/v1/neptun',async()=>neptunSnapshot(store));
- app.get('/v1/map/polish-warnings',async()=>{
+ app.get('/v1/map/polish-warnings',async req=>{
+  const {mode}=z.object({mode:z.enum(['areas','overview']).default('areas')}).parse(req.query);
   const now=new Date(), ms=now.getTime();
   return store.db.transaction(async db=>{
    const reader=new Store(db);
-   const warnings=(await reader.events({activeOnly:true})).filter(e=>
-    !isUa(e)&&!e.securityLevel&&!e.isDemo&&e.officialWarning&&e.verification==='CONFIRMED'&&
-    e.messageContext==='ACTUAL'&&e.severity!=='INFORMATIONAL'&&
+   const active=(await reader.events({activeOnly:true})).filter(e=>
+    !isUa(e)&&!e.securityLevel&&!e.isDemo&&e.messageContext==='ACTUAL'&&
+    e.verification!=='REFUTED'&&(!e.validFrom||Date.parse(e.validFrom)<=ms)&&
+    (!e.validTo||Date.parse(e.validTo)>ms)
+   );
+   const warnings=mode==='overview'?active:active.filter(e=>
+    e.officialWarning&&e.verification==='CONFIRMED'&&e.severity!=='INFORMATIONAL'&&
     e.sources.some(source=>source.tier<=2)&&e.latitude===null&&
-    (!e.validFrom||Date.parse(e.validFrom)<=ms)&&(!e.validTo||Date.parse(e.validTo)>ms)&&
     (e.areaPrecision==='COUNTRY'||e.areaPrecision==='PROVINCE'||/^\s*TERYT\s*:/i.test(e.locationText??''))
    );
    const ids=new Set(['IMGW_METEO',...warnings.flatMap(e=>e.sources.map(s=>s.id))]);
-   const sources=publicSourceHealth(await reader.health(),now).filter(s=>s.enabled&&ids.has(s.id));
-   return {schemaVersion:1,regionId:'PL',events:warnings,sources};
+   const sources=publicSourceHealth(await reader.health(),now).filter(s=>s.enabled&&(
+    ids.has(s.id)||(mode==='overview'&&s.id!=='UA'&&(s.sourceClass==='STATUS'||s.id==='IMGW_HYDRO'))
+   ));
+   return {schemaVersion:1,regionId:'PL',...(mode==='overview'?{mode}:{}),events:warnings,sources};
   });
  });
  app.get('/v1/layers/neptun.geojson',async()=>{const s=await neptunSnapshot(store);return {type:'FeatureCollection',features:[...s.live.map.features,...s.map.features],metadata:{mode:s.mode,liveState:s.live.state,coverage:s.coverage,safetyDelayHours:s.safetyDelayHours,minimumPublishedPrecisionKm:s.minimumPublishedPrecisionKm,sourceHealth:s.sourceHealth,attribution:s.live.attribution}};});
@@ -131,14 +138,56 @@ export async function buildApp(store:Store,adminToken?:string,push?:PushService,
   const result=await sheltersResponse(shelterQuery.parse(req.query),bbox),{items,...metadata}=result;
   return {type:'FeatureCollection',metadata,features:items.map(s=>({type:'Feature',id:s.id,geometry:{type:'Point',coordinates:[s.longitude,s.latitude]},properties:s}))};
  });
- app.get('/v1/snapshot',async req=>{
-  const {mode}=z.object({mode:z.enum(['full','compact']).default('full')}).parse(req.query);
+ app.get('/v1/snapshot',async(req,reply)=>{
+  const {mode}=z.object({mode:z.enum(['full','compact','mobile']).default('full')}).parse(req.query);
   const {regionId}=regionQuery.parse(req.query),{events,health,incidents,radiationMeasurements}=await store.snapshot(),now=new Date();
   const sources=publicSourceHealth(health,now).filter(s=>s.enabled&&s.id!=='UA');
   const shelterPage=await sheltersResponse(shelterQuery.parse({regionId}));
-  const result={schemaVersion:1,serverTime:now.toISOString(),releaseStage:'ALPHA',regionId,radiation:radiationStatus(events,health,regionId,now,radiationMeasurements),incidents:incidents.filter(i=>i.relatedEventIds.some(id=>events.some(e=>e.id===id&&(regionId==='PL'||e.regions.includes(regionId))))).map(i=>({...i,reports:events.filter(e=>i.relatedEventIds.includes(e.id))})),status:computeStatus(events,health,regionId,now,incidents),nationalStatus:computeStatus(events,health,'PL',now,incidents),events:events.filter(e=>!isUa(e)&&!e.securityLevel&&(regionId==='PL'||!e.regions.length||e.regions.includes('PL')||e.regions.includes(regionId))),sources,sourceHealth:sources,shelters:shelterPage.items,shelterPage,...securityLevelStatus(events,health,regionId,now),nationalSecurityLevels:securityLevelStatus(events,health,'PL',now).securityLevels,ukraineAlerts:[],capabilities:{push:!!push&&push.providerReadyAny,pushProviders:{android:push?.providerReady('ANDROID')??false,ios:push?.providerReady('IOS')??false},shelters:shelterPage.version!==null,ukraine:false,neptun:true,liveMap:store.db.kind==='postgres',rcb:true,rso:true,wczk:true,imgwMeteo:true,imgwHydro:true,correlation:true,paa:true,paaMeasurements:true,cert:true,csirtGov:false,sg:true,police:true,pspIncidents:true,around:true,watchedLocations:true}};
+  const regionalEvents=events.filter(e=>!isUa(e)&&!e.securityLevel&&
+   (regionId==='PL'||!e.regions.length||e.regions.includes('PL')||e.regions.includes(regionId)));
+  let selectedEvents=regionalEvents;
+  if(mode==='mobile'){
+   const nowMs=now.getTime();
+   const isCurrent=(e:typeof events[number])=>e.lifecycle==='SCHEDULED'||
+    (e.lifecycle==='ACTIVE'&&(!e.validTo||Date.parse(e.validTo)>nowMs));
+   const history:typeof events=[];
+   let historyBytes=0;
+   for(const event of regionalEvents){
+    if(isCurrent(event)||history.length>=120)continue;
+    const bytes=Buffer.byteLength(JSON.stringify(event));
+    if(historyBytes+bytes>1024*1024)continue;
+    history.push(event);
+    historyBytes+=bytes;
+   }
+   selectedEvents=[...regionalEvents.filter(isCurrent),...history];
+  }
+  const byId=new Map((mode==='mobile'?selectedEvents:events).map((event,index)=>[event.id,{event,index}]));
+  const snapshotIncidents=incidents.flatMap(incident=>{
+   const reports=incident.relatedEventIds.flatMap(id=>byId.get(id)??[])
+    .sort((a,b)=>a.index-b.index).map(({event})=>event);
+   if(mode==='mobile'){
+    if(!reports.length)return [];
+    return [{
+     ...incident,relatedEventIds:reports.map(e=>e.id),
+     primaryEventId:choosePrimary(reports,now).id,reports,
+    }];
+   }
+   if(!reports.some(e=>regionId==='PL'||e.regions.includes(regionId)))return [];
+   return [{...incident,reports}];
+  });
+  const result={schemaVersion:1,serverTime:now.toISOString(),releaseStage:'ALPHA',regionId,radiation:radiationStatus(events,health,regionId,now,radiationMeasurements),incidents:snapshotIncidents,status:computeStatus(events,health,regionId,now,incidents),nationalStatus:computeStatus(events,health,'PL',now,incidents),events:selectedEvents,sources,sourceHealth:sources,shelters:shelterPage.items,shelterPage,...securityLevelStatus(events,health,regionId,now),nationalSecurityLevels:securityLevelStatus(events,health,'PL',now).securityLevels,ukraineAlerts:[],capabilities:{push:!!push&&push.providerReadyAny,pushProviders:{android:push?.providerReady('ANDROID')??false,ios:push?.providerReady('IOS')??false},shelters:shelterPage.version!==null,ukraine:false,neptun:true,liveMap:store.db.kind==='postgres',rcb:true,rso:true,wczk:true,imgwMeteo:true,imgwHydro:true,correlation:true,paa:true,paaMeasurements:true,cert:true,csirtGov:false,sg:true,police:true,pspIncidents:true,around:true,watchedLocations:true}};
+  if(mode==='mobile'){
+   const body=JSON.stringify({
+    ...result,
+    incidents:snapshotIncidents.map(({reports,...incident})=>incident),
+    snapshotMode:'mobile',
+    historyLimited:selectedEvents.length<regionalEvents.length,
+   });
+   if(Buffer.byteLength(body)>4*1024*1024)return reply.code(503).send({error:'MOBILE_SNAPSHOT_TOO_LARGE'});
+   return reply.type('application/json').send(body);
+  }
   if(mode==='full')return result;
-  return {...result,snapshotMode:'compact',omittedSections:['incidentReports','shelterItems'],incidents:result.incidents.map(({reports,...incident})=>incident),shelters:[],shelterPage:{...shelterPage,items:[]}};
+  return {...result,snapshotMode:'compact',omittedSections:['incidentReports','shelterItems'],incidents:snapshotIncidents.map(({reports,...incident})=>incident),shelters:[],shelterPage:{...shelterPage,items:[]}};
  });
  app.get('/v1/layers/events.geojson',async(req,reply)=>{
   const {regionId}=regionQuery.parse(req.query);

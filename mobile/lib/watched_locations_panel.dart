@@ -6,14 +6,17 @@ import 'package:geolocator/geolocator.dart';
 
 import 'model.dart';
 import 'offline_repository.dart';
+import 'push_notifications.dart';
 
 class WatchedLocationsScreen extends StatelessWidget {
   final DataRepository repository;
   final Future<void> Function()? onPreferencesChanged;
+  final PushManager? pushManager;
   const WatchedLocationsScreen({
     super.key,
     required this.repository,
     this.onPreferencesChanged,
+    this.pushManager,
   });
 
   @override
@@ -25,6 +28,7 @@ class WatchedLocationsScreen extends StatelessWidget {
         WatchedLocationsPanel(
           repository: repository,
           onPreferencesChanged: onPreferencesChanged,
+          pushManager: pushManager,
         ),
       ],
     ),
@@ -34,10 +38,12 @@ class WatchedLocationsScreen extends StatelessWidget {
 class WatchedLocationsPanel extends StatefulWidget {
   final DataRepository repository;
   final Future<void> Function()? onPreferencesChanged;
+  final PushManager? pushManager;
   const WatchedLocationsPanel({
     super.key,
     required this.repository,
     this.onPreferencesChanged,
+    this.pushManager,
   });
 
   @override
@@ -131,6 +137,7 @@ class _WatchedLocationsPanelState extends State<WatchedLocationsPanel> {
     required double longitude,
     required double radiusKm,
     String? regionId,
+    String? watchedId,
   }) async {
     if (loading) return;
     setState(() {
@@ -144,6 +151,12 @@ class _WatchedLocationsPanelState extends State<WatchedLocationsPanel> {
         radiusKm: radiusKm,
         regionId: regionId,
       );
+      if (watchedId != null && value.data['offlineSnapshotTimestamp'] == null) {
+        await widget.repository.recordWatchedLocationCheck(
+          watchedId,
+          DateTime.now(),
+        );
+      }
       if (!mounted) return;
       setState(() {
         result = value;
@@ -652,13 +665,27 @@ class _WatchedLocationsPanelState extends State<WatchedLocationsPanel> {
             child: ListTile(
               leading: const Icon(Icons.bookmark_border),
               title: Text(location.label),
-              subtitle: Text(
-                'Promień alertów: ${location.radiusKm.toStringAsFixed(0)} km'
-                '${location.regionId == null ? '' : ' • ${regions[location.regionId]}'}',
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Promień alertów: ${location.radiusKm.toStringAsFixed(0)} km'
+                    '${location.regionId == null ? '' : ' • ${regions[location.regionId]}'}'
+                    '\nOstatnie sprawdzenie online: ${widget.repository.watchedLocationLastCheck(location.id) == null ? 'brak' : stamp(widget.repository.watchedLocationLastCheck(location.id))}',
+                  ),
+                  if (widget.pushManager case final manager?)
+                    ListenableBuilder(
+                      listenable: manager,
+                      builder: (context, _) =>
+                          Text(manager.watchedNotificationsStatus),
+                    )
+                  else
+                    const Text('Powiadomienia: niedostępne'),
+                ],
               ),
               trailing: PopupMenuButton<String>(
                 onSelected: (value) {
-                  if (value == 'check') {
+                  if (value == 'check' && !loading) {
                     unawaited(
                       _check(
                         label: location.label,
@@ -666,9 +693,10 @@ class _WatchedLocationsPanelState extends State<WatchedLocationsPanel> {
                         longitude: location.longitude,
                         radiusKm: location.radiusKm,
                         regionId: location.regionId,
+                        watchedId: location.id,
                       ),
                     );
-                  } else if (value == 'delete') {
+                  } else if (value == 'delete' && !loading) {
                     unawaited(_remove(location));
                   }
                 },
@@ -685,6 +713,7 @@ class _WatchedLocationsPanelState extends State<WatchedLocationsPanel> {
                       longitude: location.longitude,
                       radiusKm: location.radiusKm,
                       regionId: location.regionId,
+                      watchedId: location.id,
                     ),
             ),
           ),

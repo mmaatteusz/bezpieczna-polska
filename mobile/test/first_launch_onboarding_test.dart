@@ -3,6 +3,26 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('Pomiń completes without asking for permissions', (tester) async {
+    var completed = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: FirstLaunchPermissionOnboarding(
+          onRequestLocation: () async => fail('Location prompt opened'),
+          onRequestNotifications: () async =>
+              fail('Notification prompt opened'),
+          onComplete: () async {
+            completed++;
+          },
+        ),
+      ),
+    );
+    await tester.ensureVisible(find.text('Pomiń'));
+    await tester.tap(find.text('Pomiń'));
+    await tester.pumpAndSettle();
+    expect(completed, 1);
+  });
+
   testWidgets(
     'first launch explains permission before system request and advances in order',
     (tester) async {

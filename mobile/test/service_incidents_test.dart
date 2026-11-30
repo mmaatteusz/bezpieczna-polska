@@ -83,8 +83,7 @@ void main() {
     expect(find.text('Duży pożar magazynu'), findsNothing);
     await tester.tap(find.text('Alerty').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Filtry i wyszukiwanie'));
-    await tester.pumpAndSettle();
+
     await tester.tap(find.text('Wszystkie').first);
     await tester.pumpAndSettle();
     final alertsScroll = find
@@ -100,10 +99,12 @@ void main() {
     );
     expect(find.text('Duży pożar magazynu'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Filtry i wyszukiwanie'),
+      find.byType(DropdownButton<String>),
       -250,
       scrollable: alertsScroll,
     );
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Bezpieczeństwo'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
@@ -113,10 +114,12 @@ void main() {
     );
     expect(find.text('Duży pożar magazynu'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Filtry i wyszukiwanie'),
+      find.byType(DropdownButton<String>),
       -250,
       scrollable: alertsScroll,
     );
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
     expect(find.text('Pogoda'), findsOneWidget);
     expect(find.text('Cyber'), findsOneWidget);
     expect(find.text('Granica'), findsOneWidget);

@@ -29,6 +29,8 @@ class SafetyMapScreen extends StatelessWidget {
     padding: const EdgeInsets.fromLTRB(12, 8, 12, 18),
     children: [
       ShelterMap(
+        regionalSnapshot: snapshot,
+        regionalOnline: online,
         radiation: snapshot?.data['radiation'],
         radiationOnline: online,
         events: events,
