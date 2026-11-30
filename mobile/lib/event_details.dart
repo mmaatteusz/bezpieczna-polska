@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'model.dart';
+import 'ui/safety_event_card.dart';
 
 class EventDetailsPage extends StatefulWidget {
   final SafetyEvent event;
@@ -33,6 +34,11 @@ class _EventDetailsPageState extends State<EventDetailsPage> {
       incident: widget.event.incidentId != null,
     );
   }
+
+  String _validityEnd(SafetyEvent event) =>
+      safetyEventHasOpenEndedValidity(event)
+      ? 'Obowiązuje do odwołania'
+      : 'Do: ${stamp(event.data['validTo'])}';
 
   String fieldLabel(String field) => switch (field) {
     'CREATED' => 'Utworzono zapis',
@@ -107,6 +113,38 @@ class _EventDetailsPageState extends State<EventDetailsPage> {
           const SizedBox(height: 20),
           Text(e.title, style: Theme.of(context).textTheme.headlineSmall),
           const SizedBox(height: 16),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Zalecenia źródła',
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  if (e.reports.every((report) => report.instructions.isEmpty))
+                    const Text('Źródło nie podało zaleceń.'),
+                  for (final report in e.reports)
+                    if (report.instructions.isNotEmpty) ...[
+                      if (e.reports.length > 1)
+                        Text(
+                          report.sources
+                              .map((source) => source['name'])
+                              .join(', '),
+                        ),
+                      for (final instruction in report.instructions)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: SelectableText('• $instruction'),
+                        ),
+                    ],
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
           SelectableText(e.description),
           const SizedBox(height: 20),
           if (e.data['correction'] != null)
@@ -124,7 +162,7 @@ class _EventDetailsPageState extends State<EventDetailsPage> {
             Text('Obszar według źródła: ${e.data['locationText']}'),
           Text('Pobrano: ${stamp(e.data['retrievedAt'])}'),
           Text('Od: ${stamp(e.data['validFrom'])}'),
-          Text('Do: ${stamp(e.data['validTo'])}'),
+          Text(_validityEnd(e)),
           Text('Wersja: ${e.revision}'),
           const SizedBox(height: 12),
           if (e.sources.any(
@@ -161,7 +199,7 @@ class _EventDetailsPageState extends State<EventDetailsPage> {
                       'Obszar: ${report.data['locationText'] ?? report.areas.map((r) => regions[r] ?? r).join(', ')}',
                     ),
                     Text(
-                      'Od: ${stamp(report.data['validFrom'])} • Do: ${stamp(report.data['validTo'])}',
+                      'Od: ${stamp(report.data['validFrom'])} • ${_validityEnd(report)}',
                     ),
                     if (report.data['correction'] != null)
                       Text('Sprostowanie: ${report.data['correction']}'),

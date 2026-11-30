@@ -295,8 +295,9 @@ class DashboardScreen extends StatelessWidget {
   }
 
   String _freshnessLabel() {
+    if (!online && snapshot != null) return 'Ostatni zapis';
     if (loading || backgroundSync) return 'Aktualizacja…';
-    if (!online) return offlinePackage != null ? 'Tryb offline' : 'Brak sieci';
+    if (!online) return 'Dane bieżące niedostępne';
     if (snapshot == null) return 'Łączenie…';
     if (!dashboardSourcesFresh(snapshot, region, DateTime.now())) {
       return 'Ograniczone dane źródeł';
@@ -482,20 +483,18 @@ class DashboardScreen extends StatelessWidget {
               color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
-          if (!online && offlinePackage != null) ...[
+          if (!online && snapshot != null) ...[
             const SizedBox(height: 10),
-            const _InfoBanner(
+            _InfoBanner(
               icon: Icons.offline_pin_outlined,
-              text:
-                  'Tryb offline: ostatnie zapisane dane. Mogły pojawić się nowsze ostrzeżenia.',
+              text: offlinePackage != null
+                  ? 'Tryb offline: ostatnie zapisane dane. Mogły pojawić się nowsze ostrzeżenia.'
+                  : 'Wyświetlasz ostatnie zapisane dane. Mogły pojawić się nowsze ostrzeżenia.',
             ),
-          ] else if (error != null) ...[
+          ],
+          if (error != null) ...[
             const SizedBox(height: 10),
-            const _InfoBanner(
-              icon: Icons.cloud_off_outlined,
-              text:
-                  'Nie udało się odświeżyć danych. Przeciągnij ekran w dół, aby spróbować ponownie.',
-            ),
+            _InfoBanner(icon: Icons.cloud_off_outlined, text: error!),
           ],
           if (urgentNational) ...[
             const SizedBox(height: 12),

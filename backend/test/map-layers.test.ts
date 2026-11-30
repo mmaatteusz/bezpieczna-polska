@@ -45,6 +45,8 @@ test('Polish warning map includes only current official alerts with mapped scope
   for(const event of [
    {...warning,id:'eligible'},
    {...warning,id:'missing-area',locationText:'Zlewnia rzeki'},
+   {...warning,id:'point',latitude:53.12,longitude:18.01},
+   {...warning,id:'future',validFrom:new Date(now+30_000).toISOString()},
    {...warning,id:'demo',isDemo:true},
    {...warning,id:'exercise',messageContext:'EXERCISE'},
    {...warning,id:'expired',validTo:new Date(now-30_000).toISOString()},
@@ -56,6 +58,12 @@ test('Polish warning map includes only current official alerts with mapped scope
   assert.equal(response.json().regionId,'PL');
   assert.deepEqual(response.json().events.map((e:{id:string})=>e.id),['eligible']);
   assert.equal(response.json().events[0].locationText,'TERYT: 0401');
+  const overview=await app.inject('/v1/map/polish-warnings?mode=overview');
+  assert.equal(overview.statusCode,200);
+  assert.deepEqual(Object.keys(overview.json()).sort(),['events','mode','regionId','schemaVersion','sources']);
+  assert.equal(overview.json().mode,'overview');
+  assert.deepEqual(overview.json().events.map((e:{id:string})=>e.id),['eligible','missing-area','point']);
+
  }finally{
   await app.close();
   await db.close();

@@ -92,8 +92,7 @@ void main() {
     expect(find.textContaining('CVE-2026-12345'), findsNothing);
     await tester.tap(find.text('Alerty').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Filtry i wyszukiwanie'));
-    await tester.pumpAndSettle();
+
     await tester.tap(find.text('Wszystkie').first);
     await tester.pumpAndSettle();
     final alertsScroll = find
@@ -109,10 +108,12 @@ void main() {
     );
     expect(find.textContaining('CVE-2026-12345'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Filtry i wyszukiwanie'),
+      find.byType(DropdownButton<String>),
       -250,
       scrollable: alertsScroll,
     );
+    await tester.tap(find.byType(DropdownButton<String>));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Cyber'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(

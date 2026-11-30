@@ -37,6 +37,32 @@ SafetyEvent warning({
 });
 
 void main() {
+  testWidgets('Alerts shows unavailability before using a saved empty result', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AlertsScreen(
+            events: const [],
+            current: false,
+            hasSavedData: true,
+            error: apiFailureMessage(const ApiFailure(ApiFailureKind.timeout)),
+            onOpenEvent: (_) {},
+            onRefresh: () async {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Nie można sprawdzić aktualnych alertów'), findsOneWidget);
+    expect(
+      find.textContaining('Serwer nie odpowiedział na czas.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Wyświetlasz ostatni zapis.'), findsOneWidget);
+    expect(find.text('Brak alertów dla wybranego widoku'), findsNothing);
+  });
+
   test('Alerts assigns single-region warnings to their voivodeship', () {
     expect(alertRegionBucketForDisplay(const ['04']), '04');
     expect(alertRegionBucketForDisplay(const ['14']), '14');

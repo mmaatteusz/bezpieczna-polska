@@ -13,6 +13,7 @@ import 'map_interaction.dart';
 import 'map_layers.dart';
 import 'map_render_queue.dart';
 import 'model.dart';
+import 'neptun_warnings.dart';
 import 'shelters.dart';
 import 'shelter_markers.dart';
 
@@ -108,6 +109,8 @@ class ShelterMap extends StatefulWidget {
   final bool ukraine;
   final Map<String, dynamic>? radiation;
   final bool radiationOnline;
+  final Snapshot? regionalSnapshot;
+  final bool regionalOnline;
   final List<SafetyEvent> events;
   final List<WatchedLocation> watchedLocations;
   final void Function(SafetyEvent) openEvent;
@@ -116,6 +119,8 @@ class ShelterMap extends StatefulWidget {
     super.key,
     this.radiation,
     this.radiationOnline = false,
+    this.regionalSnapshot,
+    this.regionalOnline = false,
     required this.events,
     required this.watchedLocations,
     required this.openEvent,
@@ -150,7 +155,9 @@ class _ShelterMapState extends State<ShelterMap> {
   MapViewport? viewport;
   GpsInterferenceViewport? gpsInterference;
   MapRequest? renderedRequest;
-  Snapshot? nationalSnapshot;
+  PolishWarningMapData? nationalWarnings;
+  Snapshot? savedNationalSnapshot;
+  bool nationalWarningsOnline = false;
   DateTime? nationalEventsUpdatedAt, radiationLastFetch;
   Map<String, dynamic>? radiationOverride;
   Map<String, List<double>> administrativeAnchors = const {};
@@ -174,10 +181,69 @@ class _ShelterMapState extends State<ShelterMap> {
   }
 
   List<SafetyEvent> get contextEvents => overviewMode
-      ? (widget.region == 'PL'
-            ? widget.events
-            : nationalSnapshot?.alertEvents ?? widget.events)
+      ? nationalWarnings?.events ??
+            (widget.region == 'PL'
+                ? widget.events
+                : savedNationalSnapshot?.alertEvents) ??
+            widget.events
       : widget.events;
+
+  String warningLayerStatus({required bool imgw, required bool hasMarkers}) {
+    final national = overviewMode;
+    final regional = widget.regionalSnapshot;
+    final hasData = national
+        ? nationalWarnings != null ||
+              savedNationalSnapshot != null ||
+              regional != null
+        : regional != null;
+    if (!hasData && nationalEventsLoading) return 'Pobieranie danych…';
+    if (!hasData) return 'Dane niedostępne';
+    final useNationalFeed = national && nationalWarnings != null;
+    final nationalFallback =
+        national && !useNationalFeed && widget.region != 'PL';
+    final responseCurrent = useNationalFeed
+        ? nationalWarningsOnline
+        : !nationalFallback &&
+              widget.regionalOnline &&
+              regional?.freshAt(DateTime.now()) == true;
+    if (!responseCurrent) {
+      if (nationalFallback && savedNationalSnapshot == null) {
+        return 'Dane krajowe niedostępne • widok regionalny';
+      }
+      return 'Ostatni zapis';
+    }
+    final sources = useNationalFeed
+        ? nationalWarnings!.sources.values
+        : (regional!.data['sources'] as List).whereType<Map>();
+    final matching = sources.where((source) {
+      if (source['enabled'] == false) return false;
+      final scope = source['regionId'];
+      if (!national &&
+          widget.region != 'PL' &&
+          scope != null &&
+          scope != widget.region) {
+        return false;
+      }
+      final id = source['id'];
+      final isImgw = id == 'IMGW_METEO' || id == 'IMGW_HYDRO';
+      return imgw ? isImgw : !isImgw && source['sourceClass'] == 'STATUS';
+    });
+    final now = DateTime.now();
+    final current =
+        matching.isNotEmpty &&
+        matching.every((source) {
+          final last = DateTime.tryParse('${source['lastSuccess'] ?? ''}');
+          final maxAge = source['maxAgeSeconds'];
+          return source['state'] == 'HEALTHY' &&
+              last != null &&
+              maxAge is num &&
+              maxAge > 0 &&
+              !last.isAfter(now.add(const Duration(seconds: 30))) &&
+              now.difference(last).inMilliseconds < maxAge * 1000;
+        });
+    if (!current) return 'Aktualność danych niepotwierdzona';
+    return hasMarkers ? 'Widoczne w kadrze' : 'Brak znaczników w kadrze';
+  }
 
   List<double>? visibleLegendBbox;
 
@@ -494,9 +560,8 @@ class _ShelterMapState extends State<ShelterMap> {
   @override
   void initState() {
     super.initState();
-    if (widget.region != 'PL') {
-      nationalSnapshot = widget.repository.cached('PL');
-    }
+    nationalWarnings = widget.repository.cachedPolishWarningMap(overview: true);
+    savedNationalSnapshot = widget.repository.cached('PL');
     clock = Timer.periodic(const Duration(minutes: 1), (_) {
       if (!mounted) return;
       setState(() {});
@@ -529,9 +594,7 @@ class _ShelterMapState extends State<ShelterMap> {
       unawaited(syncContextLayers());
     }
     if (oldWidget.region != widget.region) {
-      nationalSnapshot = widget.region == 'PL'
-          ? null
-          : widget.repository.cached('PL');
+      savedNationalSnapshot = widget.repository.cached('PL');
       nationalEventsUpdatedAt = null;
       idle();
     }
@@ -964,9 +1027,7 @@ class _ShelterMapState extends State<ShelterMap> {
   }
 
   Future<void> refreshNationalEvents() async {
-    if (widget.region == 'PL' ||
-        widget.repository.api.isEmpty ||
-        nationalEventsLoading) {
+    if (widget.repository.api.isEmpty || nationalEventsLoading) {
       return;
     }
     final now = DateTime.now();
@@ -974,14 +1035,24 @@ class _ShelterMapState extends State<ShelterMap> {
         now.difference(nationalEventsUpdatedAt!) < const Duration(minutes: 1)) {
       return;
     }
-    nationalEventsLoading = true;
+    setState(() => nationalEventsLoading = true);
+    final generation = widget.repository.dataGeneration;
     try {
-      nationalSnapshot = await widget.repository.refresh('PL');
+      final data = await widget.repository.refreshPolishWarningMap(
+        overview: true,
+      );
+      if (!mounted || generation != widget.repository.dataGeneration) return;
+      nationalWarnings = data;
+      nationalWarningsOnline = true;
     } catch (_) {
-      nationalSnapshot ??= widget.repository.cached('PL');
+      nationalWarningsOnline = false;
     } finally {
-      nationalEventsUpdatedAt = DateTime.now();
-      nationalEventsLoading = false;
+      if (mounted) {
+        setState(() {
+          nationalEventsUpdatedAt = DateTime.now();
+          nationalEventsLoading = false;
+        });
+      }
     }
   }
 
@@ -2015,13 +2086,45 @@ class _ShelterMapState extends State<ShelterMap> {
               showRadiation: legendRadiationVisible,
             ),
           const SizedBox(height: 6),
+          if (showEvents)
+            Text(
+              'Alerty: ${warningLayerStatus(imgw: false, hasMarkers: legendAlertsVisible)}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          if (showImgw)
+            Text(
+              'IMGW: ${warningLayerStatus(imgw: true, hasMarkers: legendImgwVisible)}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          if (showWatched)
+            Text(
+              legendWatchedVisible
+                  ? 'Obserwowane miejsca: widoczne w kadrze'
+                  : 'Obserwowane miejsca: brak punktów w kadrze',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          if (showRadiation)
+            Text(
+              !currentRadiationHasPoints
+                  ? (radiationRefreshRunning
+                        ? 'PAA: pobieranie danych…'
+                        : 'PAA: dane pomiarowe niedostępne')
+                  : !currentRadiationOnline
+                  ? 'PAA: ostatni zapis'
+                  : legendRadiationVisible
+                  ? 'PAA: widoczne w kadrze'
+                  : 'PAA: brak punktów w kadrze',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           Text(
             !showShelters
                 ? 'Schronienia: warstwa wyłączona'
                 : overviewMode
-                ? 'Zdarzenia dla całej Polski'
+                ? 'Schronienia: przybliż mapę'
                 : viewport == null
-                ? 'Ładowanie danych schronień…'
+                ? (loading
+                      ? 'Ładowanie danych schronień…'
+                      : 'Schronienia: dane niedostępne')
                 : !online
                 ? 'Schronienia: zapisana kopia offline'
                 : fresh

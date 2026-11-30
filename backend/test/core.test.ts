@@ -29,3 +29,29 @@ test('exercise detector never assumes actual from unknown text',()=>{assert.equa
 test('fetch rejects private and arbitrary hosts',async()=>{await assert.rejects(fetchPublic('https://127.0.0.1/'),/DENIED/);await assert.rejects(fetchPublic('http://www.gov.pl/'),/DENIED/);});
 test('event revisions are append-only, idempotent, conflict-safe and explain corrections',async()=>{const db=openDb(undefined,':memory:');const store=new Store(db);try{await store.init();assert.equal(await store.put({...event,reviewed:false}),true);assert.equal(await store.put({...event,reviewed:false,retrievedAt:'2026-09-18T10:01:00Z'}),false);await store.put({...event,correction:'Oficjalne sprostowanie',verification:'REFUTED'},'operator','Sprostowanie z oficjalnego źródła',1);await assert.rejects(store.put(event,'operator','Konflikt',1),/REVISION_CONFLICT/);assert.equal(await store.put({...event,reviewed:false}),false);const timeline=await store.timeline(event.id);assert.equal(timeline.length,2);assert.deepEqual(timeline[0].changes,[{field:'CREATED',from:null,to:1}]);assert.ok(timeline[1].changes.some(c=>c.field==='verification'&&c.from==='CONFIRMED'&&c.to==='REFUTED'));assert.ok(timeline[1].changes.some(c=>c.field==='correction'&&c.to==='Oficjalne sprostowanie'));}finally{await db.close();}});
 test('API validates region and protects admin writes',async()=>{const db=openDb(undefined,':memory:');const store=new Store(db);await store.init();const app=await buildApp(store,'a'.repeat(40));try{const s=await app.inject('/v1/snapshot?regionId=04');assert.equal(s.statusCode,200);assert.equal(s.json().status.hazardLevel,'UNKNOWN');assert.equal((await app.inject('/v1/snapshot?regionId=INVALID')).statusCode,400);assert.equal((await app.inject({method:'POST',url:'/admin/events',payload:{}})).statusCode,401);const r=await app.inject({method:'POST',url:'/admin/events',headers:{authorization:'Bearer '+'a'.repeat(40)},payload:{event,expectedRevision:0,reason:'Test weryfikacji operatora'}});assert.equal(r.statusCode,200);}finally{await app.close();await db.close();}});
+
+test('mobile snapshot bounds national history and ships incident reports once',async t=>{
+ t.mock.timers.enable({apis:['Date'],now});
+ const db=openDb(undefined,':memory:'),store=new Store(db);
+ await store.init();
+ await store.setHealth(health);
+ await store.put(event);
+ const data=await store.snapshot();
+ const history=Array.from({length:220},(_,i)=>({
+  ...event,id:'history-'+i,lifecycle:'ENDED' as const,description:'x'.repeat(30000),
+ }));
+ store.snapshot=async()=>({...data,events:[...history,event]});
+ const app=await buildApp(store);
+ try{
+  const full=await app.inject('/v1/snapshot?regionId=PL');
+  const mobile=await app.inject('/v1/snapshot?regionId=PL&mode=mobile');
+  assert.equal(full.statusCode,200);assert.ok(full.rawPayload.length>4*1024*1024);
+  assert.equal(mobile.statusCode,200);assert.ok(mobile.rawPayload.length<2*1024*1024);
+  const payload=mobile.json();
+  assert.equal(payload.snapshotMode,'mobile');assert.equal(payload.historyLimited,true);
+  assert.deepEqual(payload.status,full.json().status);
+  assert.equal(payload.events[0].id,event.id);
+  assert.deepEqual(payload.incidents[0].relatedEventIds,[event.id]);
+  assert.equal(payload.incidents[0].reports,undefined);
+ }finally{await app.close();await db.close();}
+});

@@ -8,6 +8,16 @@ function finalIndex(){const $=cheerio.load(index);$('#js-pagination-page-next').
 const fetchFixture=async(u:string)=>u===LEVELS_INDEX?finalIndex():html;
 for(const level of ['ALFA','BRAVO','CHARLIE','DELTA'])for(const crp of [false,true])test(`recognizes ${level}${crp?'-CRP':''}`,()=>{const rows=parse(single().replace('(stopień BRAVO)',`(stopień ${level}${crp?'-CRP':''})`));assert.equal(rows.length,1);assert.equal(rows[0].securityLevel!.type,crp?'CRP':'PHYSICAL');assert.equal(rows[0].securityLevel!.level,level);});
 test('real fixture: four parallel scopes, physical BRAVO + BRAVO-CRP; no danger escalation',()=>{const events=parse(),levels=securityLevels(events,'PL',now);assert.equal(levels.length,4);assert.equal(securityLevels(events,'04',now).length,3);assert.deepEqual(levels.filter(s=>s.scope==='NATIONAL').map(s=>s.type).sort(),['CRP','PHYSICAL']);assert.ok(levels.some(s=>s.scope==='INFRASTRUCTURE'&&s.area.includes('PKP')));assert.ok(levels.some(s=>s.scope==='EXTRATERRITORIAL_INFRASTRUCTURE'&&s.regions.length===0));assert.equal(computeStatus(events,[],'PL',now).hazardLevel,'UNKNOWN');});
+test('reads numeric PRM decision dates and plural validity without a year suffix',()=>{
+ const source=single()
+  .replace(/z dnia \d{1,2} \p{L}+ 2026/iu,'z dnia 26.11.2026')
+  .replace(/obowiązuje od/iu,'obowiązują od')
+  .replace(/2026 r\.,? (od|do) godz\./gu,'2026, $1 godz.');
+ const [event]=parse(source);
+ assert.equal(event.validFrom,'2026-08-31T22:00:00.000Z');
+ assert.equal(event.validTo,'2026-11-30T22:59:59.999Z');
+ assert.equal(event.securityLevel!.scope,'NATIONAL');
+});
 test('regional scope is limited and never expands province-subset description',()=>{const levels=parse(single().replace('na całym terytorium Rzeczypospolitej Polskiej','na obszarze województwa kujawsko-pomorskiego'));assert.deepEqual(levels[0].regions,['04']);assert.equal(securityLevels(levels,'14',now).length,0);assert.equal(securityLevels(levels,'04',now).length,1);});
 test('validity uses Warsaw DST, inclusive end minute and dynamic expiry',()=>{const events=parse();assert.equal(events[0].validFrom,'2026-08-31T22:00:00.000Z');assert.equal(events[0].validTo,'2026-11-30T22:59:59.999Z');assert.equal(securityLevels(events,'PL',new Date('2026-11-30T22:59:59Z')).length,4);assert.equal(securityLevels(events,'PL',new Date('2026-11-30T23:00:00Z')).length,0);assert.equal(securityLevels(events,'PL',new Date('2026-08-30')).length,0);});
 test('detects empty/error/changed HTML, unknown dates and cancellation requiring review',()=>{for(const bad of ['', '<html>Forbidden</html>',html.replaceAll('editor-content','changed'),html.replaceAll('30 listopada','31 listopada'),html.replaceAll('BRAVO','ECHO'),html.replaceAll('Przedłużenie obowiązywania','Odwołanie')])assert.throws(()=>parse(bad));assert.throws(()=>parseLevelsIndex('<article></article>'));assert.ok(parseLevelsIndex(index).links.some(l=>l.url===url));});

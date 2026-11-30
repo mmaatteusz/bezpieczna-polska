@@ -372,6 +372,23 @@ class PushManager extends ChangeNotifier {
     }
   }
 
+  String get watchedNotificationsStatus {
+    if (!_state.configured) return 'Powiadomienia: niedostępne';
+    if (!preferences.watchedLocations ||
+        _state.permission == PushPermissionState.denied) {
+      return 'Powiadomienia: wyłączone';
+    }
+    if (!_state.backendReachable ||
+        _state.error != null ||
+        _state.permission == PushPermissionState.notDetermined) {
+      return 'Powiadomienia: stan niepotwierdzony';
+    }
+    if (!_state.registered || !_state.providerReady) {
+      return 'Powiadomienia: usługa niedostępna';
+    }
+    return 'Powiadomienia: włączone';
+  }
+
   void _setState(PushRegistrationState value) {
     _state = value;
     notifyListeners();
@@ -778,6 +795,8 @@ class NotificationSettingsScreen extends StatefulWidget {
 class _NotificationSettingsScreenState
     extends State<NotificationSettingsScreen> {
   bool busy = false;
+  bool awaitingTestConfirmation = false;
+  String testStatus = 'Jeszcze nie wykonano.';
 
   @override
   void initState() {
@@ -837,25 +856,26 @@ class _NotificationSettingsScreenState
   }
 
   Future<void> _testPush() async {
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      awaitingTestConfirmation = false;
+      testStatus = 'Wysyłanie…';
+    });
     try {
       await widget.manager.sendTestNotification();
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'FCM/APNs przyjął test do wysyłki. Odbiór potwierdzi powiadomienie na telefonie.',
-          ),
-        ),
-      );
+      setState(() {
+        awaitingTestConfirmation = true;
+        testStatus =
+            'FCM/APNs przyjął test do wysyłki. Odbiór na telefonie czeka na potwierdzenie.';
+      });
     } catch (error) {
       if (!mounted) return;
-      final message = error is StateError
-          ? 'Najpierw włącz powiadomienia na tym urządzeniu.'
-          : 'Nie udało się wysłać testu. ${apiFailureMessage(error)}';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
+      setState(() {
+        testStatus = error is StateError
+            ? 'Najpierw włącz powiadomienia na tym urządzeniu.'
+            : 'Wysyłka testu nie powiodła się. ${apiFailureMessage(error)}';
+      });
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -867,6 +887,7 @@ class _NotificationSettingsScreenState
         builder: (_) => WatchedLocationsScreen(
           repository: widget.manager.repository,
           onPreferencesChanged: widget.manager.syncCurrentPreferences,
+          pushManager: widget.manager,
         ),
       ),
     );
@@ -956,6 +977,13 @@ class _NotificationSettingsScreenState
                   Text(description),
                   const SizedBox(height: 10),
                   Text(_permissionText),
+                  Text(
+                    !state.backendReachable
+                        ? 'Rejestracja w usłudze: stan niepotwierdzony'
+                        : state.registered
+                        ? 'Rejestracja w usłudze: urządzenie zarejestrowane'
+                        : 'Rejestracja w usłudze: brak',
+                  ),
                   if (state.error != null) ...[
                     const SizedBox(height: 8),
                     Text(state.error!),
@@ -1031,6 +1059,16 @@ class _NotificationSettingsScreenState
                       label: const Text('Wyślij test na ten telefon'),
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  Text('Wynik testu: $testStatus'),
+                  if (awaitingTestConfirmation)
+                    TextButton(
+                      onPressed: () => setState(() {
+                        awaitingTestConfirmation = false;
+                        testStatus = 'Odbiór potwierdzony przez użytkownika.';
+                      }),
+                      child: const Text('Powiadomienie dotarło'),
+                    ),
                 ],
               ),
             ),

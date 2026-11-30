@@ -5,6 +5,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../model.dart';
 import '../neptun.dart';
+import '../push_notifications.dart';
 import '../security_levels.dart';
 import '../shelter_panel.dart';
 import '../watched_locations_panel.dart';
@@ -17,6 +18,7 @@ class MoreScreen extends StatelessWidget {
   final Future<void> Function(String) openLink;
   final Future<void> Function() call112;
   final Future<void> Function()? onWatchedLocationsChanged;
+  final PushManager? pushManager;
 
   const MoreScreen({
     super.key,
@@ -27,6 +29,7 @@ class MoreScreen extends StatelessWidget {
     required this.openLink,
     required this.call112,
     this.onWatchedLocationsChanged,
+    this.pushManager,
   });
 
   void _openSecurityLevels(BuildContext context) {
@@ -103,6 +106,7 @@ class MoreScreen extends StatelessWidget {
             builder: (_) => WatchedLocationsScreen(
               repository: repository,
               onPreferencesChanged: onWatchedLocationsChanged,
+              pushManager: pushManager,
             ),
           ),
         ),

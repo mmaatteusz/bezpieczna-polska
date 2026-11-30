@@ -33,22 +33,20 @@ String apiFailureMessage(Object error) {
     return switch (error.kind) {
       ApiFailureKind.notConfigured =>
         'Aplikacja nie ma skonfigurowanego połączenia z backendem.',
-      ApiFailureKind.timeout =>
-        'Serwer nie odpowiedział na czas. Zachowano ostatnią poprawną kopię danych.',
+      ApiFailureKind.timeout => 'Serwer nie odpowiedział na czas.',
       ApiFailureKind.network =>
-        'Brak połączenia z serwerem. Sprawdź internet; zapisane dane pozostają dostępne.',
+        'Nie można połączyć się z serwerem. Sprawdź połączenie z internetem.',
       ApiFailureKind.rateLimited =>
         'Serwer chwilowo ogranicza liczbę zapytań. Spróbuj ponownie za moment.',
       ApiFailureKind.server =>
-        'Usługa jest chwilowo niedostępna. Zachowano ostatnią poprawną kopię danych.',
-      ApiFailureKind.invalidResponse =>
-        'Serwer zwrócił niepoprawne dane. Nie zastąpiono ostatniej poprawnej kopii.',
+        'Serwer zgłosił błąd. Spróbuj ponownie za chwilę.',
+      ApiFailureKind.invalidResponse => 'Serwer zwrócił niepoprawną odpowiedź.',
     };
   }
   if (error is ShelterVersionChanged) {
     return 'Zbiór schronień został zaktualizowany. Odświeżono listę od początku.';
   }
-  return 'Nie udało się pobrać danych. Zachowano ostatnią poprawną kopię.';
+  return 'Nie udało się pobrać danych.';
 }
 
 const regions = <String, String>{
@@ -81,6 +79,15 @@ class SafetyEvent {
       (data['_incident'] as Map?)?['revision'] as int? ??
       data['revision'] as int;
   String? get incidentId => (data['_incident'] as Map?)?['id'] as String?;
+  Iterable<String> get instructions {
+    final raw = data['instructions'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<String>()
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty);
+  }
+
   List<SafetyEvent> get reports =>
       (data['_reports'] as List?)?.cast<SafetyEvent>() ?? [this];
   bool get hasConflictingReports =>
@@ -202,6 +209,10 @@ class Snapshot {
         m['events'] is! List) {
       throw const FormatException('Nieobsługiwany format');
     }
+    final events = (m['events'] as List).map(SafetyEvent.parse).toList();
+    final incidentReportsById = m['snapshotMode'] == 'mobile'
+        ? {for (final event in events) event.id: event.data}
+        : null;
     final incidents = m['incidents'];
     if (incidents != null) {
       if (incidents is! List) {
@@ -209,6 +220,14 @@ class Snapshot {
       }
       final assigned = <String>{};
       for (final i in incidents) {
+        if (incidentReportsById != null &&
+            i is Map &&
+            i['relatedEventIds'] is List) {
+          i['reports'] = [
+            for (final id in i['relatedEventIds'] as List)
+              incidentReportsById[id],
+          ];
+        }
         if (i is! Map ||
             i['id'] is! String ||
             i['revision'] is! int ||
@@ -273,7 +292,7 @@ class Snapshot {
         throw const FormatException('Błędny region punktów');
       }
     }
-    return Snapshot._(m, (m['events'] as List).map(SafetyEvent.parse).toList());
+    return Snapshot._(m, events);
   }
   ShelterPage? get shelters => data['shelterPage'] == null
       ? null
@@ -595,12 +614,24 @@ class DataRepository {
     return item;
   }
 
+  String? watchedLocationLastCheck(String id) =>
+      prefs.getString('watched_location_checked:$id');
+
+  Future<void> recordWatchedLocationCheck(String id, DateTime time) async {
+    if (!watchedLocations.any((item) => item.id == id)) return;
+    await prefs.setString(
+      'watched_location_checked:$id',
+      time.toUtc().toIso8601String(),
+    );
+  }
+
   Future<void> removeWatchedLocation(String id) async {
     final next = watchedLocations.where((e) => e.id != id).toList();
     await prefs.setString(
       watchedLocationsKey,
       jsonEncode(next.map((e) => e.toJson()).toList()),
     );
+    await prefs.remove('watched_location_checked:$id');
   }
 
   bool get dark => prefs.getBool('dark') ?? true;
@@ -734,20 +765,31 @@ class DataRepository {
   }
 
   String get polishWarningMapCacheKey => 'map-warnings:$api';
+  String _warningMapCacheKey(bool overview) =>
+      overview ? 'map-overview:$api' : polishWarningMapCacheKey;
 
-  PolishWarningMapData? cachedPolishWarningMap() {
+  PolishWarningMapData? cachedPolishWarningMap({bool overview = false}) {
     try {
-      final raw = prefs.getString(polishWarningMapCacheKey);
-      return raw == null ? null : PolishWarningMapData.parse(raw);
+      final raw = prefs.getString(_warningMapCacheKey(overview));
+      return raw == null
+          ? null
+          : PolishWarningMapData.parse(raw, overview: overview);
     } catch (_) {
       return null;
     }
   }
 
-  Future<PolishWarningMapData> refreshPolishWarningMap() async {
-    final ticket = _generation, key = polishWarningMapCacheKey, u = _apiUri();
+  Future<PolishWarningMapData> refreshPolishWarningMap({
+    bool overview = false,
+  }) async {
+    final ticket = _generation,
+        key = _warningMapCacheKey(overview),
+        u = _apiUri();
     final response = await _get(
-      u.replace(path: '${u.path}/v1/map/polish-warnings'),
+      u.replace(
+        path: '${u.path}/v1/map/polish-warnings',
+        queryParameters: overview ? {'mode': 'overview'} : null,
+      ),
     );
     if (response.statusCode != 200) _responseFailure(response);
     if (response.bodyBytes.length > 1024 * 1024) {
@@ -757,13 +799,15 @@ class DataRepository {
     late final String raw;
     try {
       raw = utf8.decode(response.bodyBytes);
-      result = PolishWarningMapData.parse(raw);
+      result = PolishWarningMapData.parse(raw, overview: overview);
     } catch (_) {
       throw const ApiFailure(ApiFailureKind.invalidResponse);
     }
     if (ticket != _generation) throw StateError('Konfiguracja zmieniona');
     for (final other in prefs.getKeys().where(
-      (k) => k.startsWith('map-warnings:') && k != key,
+      (k) =>
+          k.startsWith(overview ? 'map-overview:' : 'map-warnings:') &&
+          k != key,
     )) {
       await prefs.remove(other);
     }
@@ -823,16 +867,18 @@ class DataRepository {
     final response = await _get(
       u.replace(
         path: '${u.path}/v1/snapshot',
-        queryParameters: {'regionId': r},
+        queryParameters: {'regionId': r, if (r == 'PL') 'mode': 'mobile'},
       ),
     );
     if (response.statusCode != 200) _responseFailure(response);
     if (response.bodyBytes.length > 4 * 1024 * 1024) {
       throw const ApiFailure(ApiFailureKind.invalidResponse);
     }
+    late final String raw;
     Snapshot s;
     try {
-      s = Snapshot.parse(utf8.decode(response.bodyBytes));
+      raw = utf8.decode(response.bodyBytes);
+      s = Snapshot.parse(raw);
     } catch (_) {
       throw const ApiFailure(ApiFailureKind.invalidResponse);
     }
@@ -842,7 +888,7 @@ class DataRepository {
         'Dane odrzucone po zmianie konfiguracji lub usunięciu kopii',
       );
     }
-    await prefs.setString(key, jsonEncode(s.data));
+    await prefs.setString(key, raw);
     return s;
   }
 
@@ -1036,7 +1082,8 @@ class DataRepository {
                   k.startsWith('seen:') ||
                   k.startsWith('shelters:') ||
                   k.startsWith('map:') ||
-                  k.startsWith('map-warnings:'),
+                  k.startsWith('map-warnings:') ||
+                  k.startsWith('map-overview:'),
             )
             .toList()) {
       await prefs.remove(k);

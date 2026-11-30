@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:bezpieczna_polska/main.dart';
 import 'package:bezpieczna_polska/model.dart';
 import 'package:bezpieczna_polska/push_notifications.dart';
 import 'package:flutter/material.dart';
@@ -8,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import 'start_alert_regression_test.dart' show warning;
 
 class FakePushSecretStore implements PushSecretStore {
   String? value;
@@ -91,6 +94,50 @@ void main() {
   );
 
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('cold launch from a push opens its alert outside the snapshot', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final adapter = FakePushAdapter();
+    addTearDown(adapter.close);
+    final target = warning(
+      id: 'RCB-fixture-1',
+      title: 'Komunikat z powiadomienia',
+    );
+    adapter.initialOpen = PushOpenRequest.tryParse(const {
+      'schemaVersion': '1',
+      'eventId': 'RCB-fixture-1',
+      'kind': 'NEW',
+      'category': 'REGION_PL',
+    });
+    final repo = DataRepository(
+      await SharedPreferences.getInstance(),
+      buildApi: 'https://api.example.org',
+      client: MockClient((req) async {
+        if (req.url.path == '/v1/events/RCB-fixture-1/timeline') {
+          return jsonResponse([
+            {
+              'payload': target.data,
+              'recorded_at': '2026-09-25T12:00:00Z',
+              'reason': 'Próba otwarcia alertu',
+            },
+          ]);
+        }
+        return jsonResponse({'error': 'unavailable'}, 503);
+      }),
+    );
+    final manager = PushManager(
+      repo,
+      adapter,
+      secretStore: FakePushSecretStore(),
+    );
+    await tester.pumpWidget(SafetyApp(repository: repo, pushManager: manager));
+    await tester.pumpAndSettle();
+    expect(find.text('Szczegóły komunikatu'), findsOneWidget);
+    expect(find.text(target.title), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   test(
     'push open request accepts event targets and rejects tests or malformed data',

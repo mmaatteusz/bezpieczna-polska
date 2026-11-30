@@ -50,6 +50,13 @@ class _FirstLaunchPermissionOnboardingState
     });
   }
 
+  Future<void> _skipLocation() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    await widget.onComplete();
+    if (mounted) setState(() => _busy = false);
+  }
+
   Future<void> _requestNotifications() async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -132,6 +139,7 @@ class _FirstLaunchPermissionOnboardingState
                     buttonIcon: Icons.my_location_rounded,
                     busy: _busy && _step == 0,
                     onPressed: _requestLocation,
+                    onSkip: _skipLocation,
                   ),
                   _PermissionPage(
                     icon: Icons.notifications_active_rounded,
@@ -170,6 +178,7 @@ class _PermissionPage extends StatelessWidget {
   final IconData buttonIcon;
   final bool busy;
   final VoidCallback onPressed;
+  final VoidCallback? onSkip;
 
   const _PermissionPage({
     required this.icon,
@@ -180,6 +189,7 @@ class _PermissionPage extends StatelessWidget {
     required this.buttonIcon,
     required this.busy,
     required this.onPressed,
+    this.onSkip,
   });
 
   @override
@@ -261,6 +271,11 @@ class _PermissionPage extends StatelessWidget {
                     label: Text(busy ? 'Chwileczkę…' : buttonLabel),
                   ),
                 ),
+                if (onSkip != null)
+                  TextButton(
+                    onPressed: busy ? null : onSkip,
+                    child: const Text('Pomiń'),
+                  ),
               ],
             ),
           ),

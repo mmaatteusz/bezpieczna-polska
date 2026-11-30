@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'model.dart';
@@ -232,7 +234,7 @@ class SecurityLevelsSummaryCard extends StatelessWidget {
   }
 }
 
-class SecurityLevelsScreen extends StatelessWidget {
+class SecurityLevelsScreen extends StatefulWidget {
   final Snapshot? snapshot;
   final bool online;
   final void Function(String) openSource;
@@ -245,15 +247,37 @@ class SecurityLevelsScreen extends StatelessWidget {
   });
 
   @override
+  State<SecurityLevelsScreen> createState() => _SecurityLevelsScreenState();
+}
+
+class _SecurityLevelsScreenState extends State<SecurityLevelsScreen> {
+  late final Timer _clock;
+
+  @override
+  void initState() {
+    super.initState();
+    _clock = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => setState(() {}),
+    );
+  }
+
+  @override
+  void dispose() {
+    _clock.cancel();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Stopnie alarmowe')),
     body: ListView(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
       children: [
         SecurityLevelsPanel(
-          snapshot: snapshot,
-          online: online,
-          openSource: openSource,
+          snapshot: widget.snapshot,
+          online: widget.online,
+          openSource: widget.openSource,
           includeNationalContext: true,
         ),
       ],
@@ -341,6 +365,7 @@ class SecurityLevelsPanel extends StatelessWidget {
                       padding: const EdgeInsets.only(bottom: 10),
                       child: _SecurityLevelTile(
                         item: item,
+                        fresh: fresh,
                         now: time,
                         openSource: openSource,
                       ),
@@ -442,11 +467,13 @@ class _FreshnessBanner extends StatelessWidget {
 
 class _SecurityLevelTile extends StatelessWidget {
   final SecurityLevel item;
+  final bool fresh;
   final DateTime now;
   final void Function(String) openSource;
 
   const _SecurityLevelTile({
     required this.item,
+    required this.fresh,
     required this.now,
     required this.openSource,
   });
@@ -516,8 +543,16 @@ class _SecurityLevelTile extends StatelessWidget {
           ],
           const SizedBox(height: 8),
           Text(
-            'Od: ${stamp(item.data['validFrom'])}\nObowiązuje do: ${stamp(item.data['validTo'])}',
+            'Obowiązuje do: ${stamp(item.data['validTo'])}',
+            style: Theme.of(context).textTheme.titleSmall,
           ),
+          Text('Początek: ${stamp(item.data['validFrom'])}'),
+          if (active)
+            Text(
+              fresh
+                  ? 'Obowiązuje według danych RCB'
+                  : 'Obowiązywanie według ostatniego zapisu',
+            ),
           if (!active) ...[
             const SizedBox(height: 6),
             Text(

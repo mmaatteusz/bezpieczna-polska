@@ -808,7 +808,6 @@ class _NeptunScreenState extends State<NeptunScreen> {
   Widget build(BuildContext context) {
     final threats = snapshot?.liveThreats ?? const <Map<String, dynamic>>[];
     final tracks = snapshot?.tracks ?? const <Map<String, dynamic>>[];
-    final liveState = snapshot?.live['state']?.toString() ?? 'UNAVAILABLE';
     final isLive =
         online &&
         snapshot != null &&
@@ -841,7 +840,7 @@ class _NeptunScreenState extends State<NeptunScreen> {
                       ? 'LIVE • ${threats.length} aktywnych wpisów'
                       : snapshot == null
                       ? 'BRAK DANYCH BIEŻĄCYCH'
-                      : '$liveState • ostatnia poprawna kopia',
+                      : 'Ostatni zapis',
                 ),
                 subtitle: Text(
                   snapshot == null

@@ -8,12 +8,19 @@ const _otherRegionKey = '__OTHER_REGION__';
 
 class AlertsScreen extends StatefulWidget {
   final List<SafetyEvent> events;
+  final bool checking, current, hasSavedData, historyLimited;
+  final String? error;
   final void Function(SafetyEvent) onOpenEvent;
   final Future<void> Function() onRefresh;
 
   const AlertsScreen({
     super.key,
     required this.events,
+    this.checking = false,
+    this.current = true,
+    this.hasSavedData = false,
+    this.historyLimited = false,
+    this.error,
     required this.onOpenEvent,
     required this.onRefresh,
   });
@@ -308,6 +315,14 @@ class _AlertsScreenState extends State<AlertsScreen> {
     }
   }
 
+  String _countNoun(int count, String one, String few, String many) {
+    if (count == 1) return one;
+    final last = count % 10, lastTwo = count % 100;
+    return last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)
+        ? few
+        : many;
+  }
+
   @override
   Widget build(BuildContext context) {
     final items = _displayItems();
@@ -338,105 +353,115 @@ class _AlertsScreenState extends State<AlertsScreen> {
           ),
         ],
       ),
-      (context) => Padding(
-        padding: const EdgeInsets.only(top: 4),
-        child: Text(
-          'Komunikaty są uporządkowane według województw, a nie według sztucznego rankingu ważności.',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-      ),
-      (context) => Padding(
-        padding: const EdgeInsets.only(top: 12),
-        child: Card(
-          elevation: 0,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Filtry i wyszukiwanie',
-                  style: Theme.of(
-                    context,
-                  ).textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 9),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: ['Aktywne', 'Wszystkie', 'Zakończone']
-                      .map(
-                        (value) => ChoiceChip(
-                          label: Text(value),
-                          selected: lifecycle == value,
-                          onSelected: (_) => setState(() => lifecycle = value),
-                        ),
-                      )
-                      .toList(),
-                ),
-                const SizedBox(height: 9),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children:
-                      [
-                            'Wszystkie',
-                            'Pogoda',
-                            'Bezpieczeństwo',
-                            'Cyber',
-                            'Granica',
-                            'Inne',
-                          ]
-                          .map(
-                            (value) => FilterChip(
-                              label: Text(value),
-                              selected: category == value,
-                              onSelected: (_) =>
-                                  setState(() => category = value),
-                            ),
-                          )
-                          .toList(),
-                ),
-                if (query.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      const Icon(Icons.search, size: 18),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          'Szukasz: $query',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: 'Wyczyść wyszukiwanie',
-                        onPressed: () => setState(() => query = ''),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                ],
-              ],
+      if (!widget.checking && !widget.current)
+        (context) => Card(
+          child: ListTile(
+            leading: const Icon(Icons.cloud_off_outlined),
+            title: const Text('Nie można sprawdzić aktualnych alertów'),
+            subtitle: Text(
+              [
+                if (widget.error != null) widget.error!,
+                if (widget.hasSavedData) 'Wyświetlasz ostatni zapis.',
+                if (widget.error == null && !widget.hasSavedData)
+                  'Bieżące dane źródeł są niekompletne lub niedostępne.',
+              ].join(' '),
+            ),
+            trailing: IconButton(
+              tooltip: 'Odśwież alerty',
+              onPressed: widget.onRefresh,
+              icon: const Icon(Icons.refresh),
             ),
           ),
         ),
-      ),
+      if (widget.checking) (_) => const LinearProgressIndicator(),
+      if (widget.historyLimited && lifecycle != 'Aktywne')
+        (_) => const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text(
+            'Widok krajowy zawiera ograniczoną historię komunikatów.',
+          ),
+        ),
       (context) => Padding(
-        padding: const EdgeInsets.only(top: 10),
-        child: Text(
-          items.isEmpty
-              ? 'Brak komunikatów w wybranym widoku'
-              : '${items.length} komunikatów • $affectedProvinceCount województw',
-          style: Theme.of(
-            context,
-          ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+        padding: const EdgeInsets.only(top: 8),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: ['Aktywne', 'Wszystkie', 'Zakończone']
+                  .map(
+                    (value) => ChoiceChip(
+                      label: Text(value),
+                      selected: lifecycle == value,
+                      onSelected: (_) => setState(() => lifecycle = value),
+                    ),
+                  )
+                  .toList(),
+            ),
+            DropdownButton<String>(
+              value: category,
+              isExpanded: true,
+              items:
+                  const [
+                        'Wszystkie',
+                        'Pogoda',
+                        'Bezpieczeństwo',
+                        'Cyber',
+                        'Granica',
+                        'Inne',
+                      ]
+                      .map(
+                        (value) => DropdownMenuItem(
+                          value: value,
+                          child: Text(
+                            value == 'Wszystkie'
+                                ? 'Wszystkie kategorie'
+                                : value,
+                          ),
+                        ),
+                      )
+                      .toList(),
+              onChanged: (value) => setState(() => category = value!),
+            ),
+            if (query.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Row(
+                children: [
+                  const Icon(Icons.search, size: 18),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Szukasz: $query',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Wyczyść wyszukiwanie',
+                    onPressed: () => setState(() => query = ''),
+                    icon: const Icon(Icons.close),
+                  ),
+                ],
+              ),
+            ],
+          ],
         ),
       ),
+      if (items.isNotEmpty)
+        (context) => Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text(
+            '${items.length} ${_countNoun(items.length, 'komunikat', 'komunikaty', 'komunikatów')}'
+            ' • $affectedProvinceCount ${_countNoun(affectedProvinceCount, 'województwo', 'województwa', 'województw')}',
+            style: Theme.of(
+              context,
+            ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+          ),
+        ),
     ];
 
-    if (items.isEmpty) {
+    if (items.isEmpty && widget.current && !widget.checking) {
       entries.add(
         (context) => const Padding(
           padding: EdgeInsets.only(top: 14),
@@ -459,6 +484,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
       onRefresh: widget.onRefresh,
       child: ListView.builder(
         key: const PageStorageKey('alerts-by-region'),
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 10, 16, 26),
         itemCount: entries.length,
         itemBuilder: (context, index) => entries[index](context),
