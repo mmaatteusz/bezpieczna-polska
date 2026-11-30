@@ -38,6 +38,22 @@ export async function buildApp(store:Store,adminToken?:string,push?:PushService,
  app.get('/v1/ukraine',async()=>ukraineSnapshot(store));
  app.get('/v1/layers/ukraine.geojson',async()=>{const s=await ukraineSnapshot(store);return {...s.map,metadata:{coverage:s.coverage,sourceHealth:s.sourceHealth,validUntil:s.validUntil}};});
  app.get('/v1/neptun',async()=>neptunSnapshot(store));
+ app.get('/v1/map/polish-warnings',async()=>{
+  const now=new Date(), ms=now.getTime();
+  return store.db.transaction(async db=>{
+   const reader=new Store(db);
+   const warnings=(await reader.events({activeOnly:true})).filter(e=>
+    !isUa(e)&&!e.securityLevel&&!e.isDemo&&e.officialWarning&&e.verification==='CONFIRMED'&&
+    e.messageContext==='ACTUAL'&&e.severity!=='INFORMATIONAL'&&
+    e.sources.some(source=>source.tier<=2)&&e.latitude===null&&
+    (!e.validFrom||Date.parse(e.validFrom)<=ms)&&(!e.validTo||Date.parse(e.validTo)>ms)&&
+    (e.areaPrecision==='COUNTRY'||e.areaPrecision==='PROVINCE'||/^\s*TERYT\s*:/i.test(e.locationText??''))
+   );
+   const ids=new Set(['IMGW_METEO',...warnings.flatMap(e=>e.sources.map(s=>s.id))]);
+   const sources=publicSourceHealth(await reader.health(),now).filter(s=>s.enabled&&ids.has(s.id));
+   return {schemaVersion:1,regionId:'PL',events:warnings,sources};
+  });
+ });
  app.get('/v1/layers/neptun.geojson',async()=>{const s=await neptunSnapshot(store);return {type:'FeatureCollection',features:[...s.live.map.features,...s.map.features],metadata:{mode:s.mode,liveState:s.live.state,coverage:s.coverage,safetyDelayHours:s.safetyDelayHours,minimumPublishedPrecisionKm:s.minimumPublishedPrecisionKm,sourceHealth:s.sourceHealth,attribution:s.live.attribution}};});
  app.get('/v1/neptun/:id/timeline',async req=>store.neptunTimeline(z.object({id:z.string().regex(/^NEPTUN-[A-Za-z0-9._:-]{1,120}$/)}).parse(req.params).id));
  app.get('/v1/sources',async()=>({sourceHealth:publicSourceHealth(await store.health()).filter(s=>s.enabled)}));
