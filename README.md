@@ -32,7 +32,7 @@ APK pobieraj z [GitHub Releases](https://github.com/mmaatteusz/bezpieczna-polska
 
 Workflow `Auto bump prerelease on main` obsługuje numerację prerelease i uruchamia build testowego APK. Samo podbicie wersji nie oznacza publikacji w sklepie ani wdrożenia backendu. Więcej: [kanały Android, podpisy i wydania](docs/PRODUCTION_RUNBOOK.md).
 
-**Wydanie 1.0.0 jest przygotowane do publikacji.** Przy sprawdzeniu 1 grudnia 2026 r. API Oracle działało na wersji 0.1.0-beta.6, a próba automatycznego wdrożenia 1.0.0 zakończyła się przekroczeniem czasu połączenia SSH. Produkcyjne APK i AAB 1.0.0 wymagają wdrożenia backendu oraz przejścia kontroli wydania. [Informacje o wydaniu](docs/releases/1.0.0.md).
+**Backend Oracle działa na wersji 1.0.0.** Kontrola z 1 grudnia 2026 r. potwierdziła commit `a50da02564e9b1e8906a3afedf857ed4857282a0` oraz gotowość PostgreSQL i PostGIS. Bieżący stan API można sprawdzić w [`/health`](https://bezpieczna-polska-api.duckdns.org/health) i [`/ready`](https://bezpieczna-polska-api.duckdns.org/ready). Podpisane APK i AAB wymagają zaliczenia bramki wydania dla wdrożonego SHA. [Informacje o wydaniu](docs/releases/1.0.0.md).
 
 Workflow [Publish Android beta](.github/workflows/beta-release.yml) dla commita oznaczonego `[release-beta]` czeka na pełną regresję i kontrolę infrastruktury, wdraża jego dokładny SHA na Oracle, a następnie publikuje prerelease z przetestowanym APK ARM64 i sumą SHA-256. APK zawiera konfigurację Firebase. Backend przed wysyłką ponownie sprawdza preferencje urządzenia; zakończenie alarmu UkraineAlarm wywnioskowane tylko ze zniknięcia z feedu nie powoduje push (pozostaje w historii).
 
