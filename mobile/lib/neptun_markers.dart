@@ -112,6 +112,25 @@ class _MarkerPainter extends CustomPainter {
     final detail = Paint()..color = accent;
     const center = Offset(20, 20);
 
+    if (type == 'history-direction') {
+      canvas.drawPath(
+        Path()
+          ..moveTo(20, 10)
+          ..lineTo(28, 29)
+          ..lineTo(20, 25)
+          ..lineTo(12, 29)
+          ..close(),
+        glyph,
+      );
+      canvas.restore();
+      return;
+    }
+    if (type == 'history-point') {
+      canvas.drawCircle(center, 5, glyph);
+      canvas.restore();
+      return;
+    }
+
     // Upright pictograms describe categories at a glance on both basemaps.
     switch (type) {
       case 'uav':

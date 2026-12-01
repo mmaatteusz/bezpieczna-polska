@@ -50,6 +50,37 @@ class PolishWarningMapData {
   }
 }
 
+bool neptunWarningSourceIsFresh(Map? health, DateTime now) {
+  final age = health?['maxAgeSeconds'];
+  final last = DateTime.tryParse('${health?['lastSuccess'] ?? ''}');
+  return health?['state'] == 'HEALTHY' &&
+      health?['complete'] == true &&
+      age is num &&
+      age.isFinite &&
+      age > 0 &&
+      last != null &&
+      !last.isAfter(now.add(const Duration(seconds: 30))) &&
+      now.isBefore(last.add(Duration(seconds: age.toInt())));
+}
+
+String neptunWarningStatus({
+  required bool hasData,
+  required bool online,
+  required bool fresh,
+  required int active,
+}) {
+  if (!hasData) return 'Brak aktualnych danych';
+  if (!online) return 'Ostatnia zapisana kopia';
+  if (!fresh) {
+    return active == 0
+        ? 'Aktualność danych niepotwierdzona'
+        : 'Aktywne ostrzeżenia na mapie: $active · niepełne dane';
+  }
+  return active == 0
+      ? 'Brak aktywnych ostrzeżeń w warstwie mapy'
+      : 'Aktywne ostrzeżenia na mapie: $active';
+}
+
 class NeptunWarning {
   final SafetyEvent event;
   final bool current;
@@ -141,17 +172,9 @@ class NeptunWarnings {
       final current =
           polandOnline &&
           event.sources.any((source) {
-            final health = sources[source['id']];
-            final age = health?['maxAgeSeconds'];
-            final last = DateTime.tryParse('${health?['lastSuccess'] ?? ''}');
             return source['tier'] is int &&
                 (source['tier'] as int) <= 2 &&
-                health?['state'] == 'HEALTHY' &&
-                health?['complete'] == true &&
-                age is num &&
-                last != null &&
-                !last.isAfter(now.add(const Duration(seconds: 30))) &&
-                now.isBefore(last.add(Duration(seconds: age.toInt())));
+                neptunWarningSourceIsFresh(sources[source['id']], now);
           });
       for (final scope in scopes.toSet()) {
         if (!polishBoundaries.containsKey(scope)) continue;
