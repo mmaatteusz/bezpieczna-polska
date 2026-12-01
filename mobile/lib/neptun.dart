@@ -920,7 +920,10 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     final observations = _historyReplay;
     final index = _historyStep;
     bool current() =>
-        mounted && ready && controller == c && _historyReplayRevision == revision;
+        mounted &&
+        ready &&
+        controller == c &&
+        _historyReplayRevision == revision;
     try {
       await _historyReplayQueue.run(
         isCurrent: current,
@@ -964,7 +967,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   Widget _historyControls() {
     final tracks = (widget.data?.tracks ?? const <Map<String, dynamic>>[])
         .where(
-          (track) => (track['observations'] as List)
+          (track) =>
+              (track['observations'] as List)
                   .cast<Map>()
                   .where((observation) => observation['latitude'] != null)
                   .take(2)
@@ -972,7 +976,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
               2,
         )
         .toList();
-    if (tracks.isEmpty && _historyReplay.isEmpty) return const SizedBox.shrink();
+    if (tracks.isEmpty && _historyReplay.isEmpty)
+      return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -1005,12 +1010,15 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
             '${stamp(_historyReplay[_historyStep].observedAt.toIso8601String())} • '
             'dokładność ≥ ${_historyReplay[_historyStep].precisionKm} km',
           ),
-          const Text('Strzałka pokazuje przybliżony kierunek między obserwacjami.'),
+          const Text(
+            'Strzałka pokazuje przybliżony kierunek między obserwacjami.',
+          ),
           Slider(
             value: _historyStep.toDouble(),
             max: (_historyReplay.length - 1).toDouble(),
             divisions: _historyReplay.length - 1,
-            semanticFormatterCallback: (value) => 'Obserwacja ${value.round() + 1}',
+            semanticFormatterCallback: (value) =>
+                'Obserwacja ${value.round() + 1}',
             onChanged: (value) => _seekHistory(value.round()),
           ),
           Wrap(
@@ -1018,7 +1026,9 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
             children: [
               TextButton.icon(
                 onPressed: _toggleHistoryPlayback,
-                icon: Icon(_historyPlayback == null ? Icons.play_arrow : Icons.pause),
+                icon: Icon(
+                  _historyPlayback == null ? Icons.play_arrow : Icons.pause,
+                ),
                 label: Text(_historyPlayback == null ? 'Odtwórz' : 'Wstrzymaj'),
               ),
               TextButton(
@@ -1039,8 +1049,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     final poland = widget.poland;
     final ukraine = widget.ukraine;
     final active = <String>{
-      for (final area in renderedWarnings?.byAreaId.values ??
-          const <List<NeptunWarning>>[])
+      for (final area
+          in renderedWarnings?.byAreaId.values ?? const <List<NeptunWarning>>[])
         for (final warning in area)
           if (warning.current && warning.ukrainian == ukrainian)
             warning.event.id,
@@ -1048,17 +1058,18 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     return neptunWarningStatus(
       hasData: (ukrainian ? ukraine : poland) != null,
       online: ukrainian ? widget.ukraineOnline : widget.polandOnline,
-      fresh: warningLayersReady &&
+      fresh:
+          warningLayersReady &&
           warningError == null &&
           !warningSyncFailed &&
           renderedWarnings != null &&
           (ukrainian
               ? ukraine?.freshAt(now, widget.ukraineOnline) == true
               : poland != null &&
-                  poland.sources.containsKey('IMGW_METEO') &&
-                  poland.sources.values.every(
-                    (health) => neptunWarningSourceIsFresh(health, now),
-                  )),
+                    poland.sources.containsKey('IMGW_METEO') &&
+                    poland.sources.values.every(
+                      (health) => neptunWarningSourceIsFresh(health, now),
+                    )),
       active: active.length,
     );
   }

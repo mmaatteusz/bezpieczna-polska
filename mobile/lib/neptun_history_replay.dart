@@ -9,15 +9,19 @@ class NeptunHistoryObservation {
 
   const NeptunHistoryObservation(this.point, this.observedAt, this.precisionKm);
 
-  static List<NeptunHistoryObservation> fromTrack(Map<String, dynamic> track) => [
-    for (final observation in (track['observations'] as List).cast<Map>())
-      if (observation['latitude'] case final num latitude)
-        NeptunHistoryObservation(
-          LatLng(latitude.toDouble(), (observation['longitude'] as num).toDouble()),
-          DateTime.parse(observation['observedAt'] as String),
-          observation['precisionKm'] as num,
-        ),
-  ];
+  static List<NeptunHistoryObservation> fromTrack(Map<String, dynamic> track) =>
+      [
+        for (final observation in (track['observations'] as List).cast<Map>())
+          if (observation['latitude'] case final num latitude)
+            NeptunHistoryObservation(
+              LatLng(
+                latitude.toDouble(),
+                (observation['longitude'] as num).toDouble(),
+              ),
+              DateTime.parse(observation['observedAt'] as String),
+              observation['precisionKm'] as num,
+            ),
+      ];
 
   double? directionFrom(NeptunHistoryObservation previous) {
     if (!observedAt.isAfter(previous.observedAt) || point == previous.point) {
