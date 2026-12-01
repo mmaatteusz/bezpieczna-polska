@@ -1,4 +1,4 @@
-export const APP_VERSION='0.1.0-beta.6';
+export const APP_VERSION='1.0.0';
 export type AppEnv='development'|'preview'|'production';
 export function publicHttpsUrl(value:string):URL{
  const url=new URL(value);
