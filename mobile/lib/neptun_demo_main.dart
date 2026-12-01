@@ -117,10 +117,10 @@ class _DirectionDemoState extends State<_DirectionDemo>
                 onPressed: () {
                   if (_playback.isAnimating) {
                     _playback.stop();
-                    setState(() {});
                   } else {
                     _playback.forward(from: _playback.isCompleted ? 0 : null);
                   }
+                  setState(() {});
                 },
                 child: Text(_playback.isAnimating ? 'Wstrzymaj' : 'Odtwórz'),
               ),
