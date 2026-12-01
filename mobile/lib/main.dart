@@ -393,26 +393,25 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> loadOffline() async {
     final target = region;
     final package = await widget.repository.offlinePackage(target);
+    if (!mounted || target != region) return;
     Snapshot? fallback;
-    if (package != null) {
-      try {
-        fallback = Snapshot.parse(jsonEncode(package.snapshot));
-      } catch (_) {
-        fallback = null;
+    if (!online && package != null) {
+      final saved = package.snapshot;
+      final current = snapshot;
+      if (current == null ||
+          DateTime.parse(
+            saved['serverTime'] as String,
+          ).isAfter(DateTime.parse(current.data['serverTime'] as String))) {
+        try {
+          fallback = Snapshot.parse(jsonEncode(saved));
+        } catch (_) {
+          // A package can pass integrity checks but lack a usable snapshot.
+        }
       }
     }
-    if (!mounted || target != region) return;
     setState(() {
       offlinePackageData = package;
-      final current = snapshot;
-      if (!online &&
-          fallback != null &&
-          (current == null ||
-              DateTime.parse(fallback.data['serverTime'] as String).isAfter(
-                DateTime.parse(current.data['serverTime'] as String),
-              ))) {
-        snapshot = fallback;
-      }
+      snapshot = fallback ?? snapshot;
     });
     if (snapshot != null) widget.onLaunchReady?.call();
   }

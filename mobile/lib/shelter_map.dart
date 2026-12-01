@@ -346,7 +346,7 @@ class _ShelterMapState extends State<ShelterMap> {
         ),
       );
 
-  bool featureInsideBbox(Map<String, dynamic> feature, List<double> bbox) {
+  bool featureInsideBbox(Map feature, List<double> bbox) {
     final geometry = feature['geometry'];
     if (geometry is! Map || geometry['type'] != 'Point') return false;
     final coordinates = geometry['coordinates'];
@@ -371,7 +371,7 @@ class _ShelterMapState extends State<ShelterMap> {
     final features = value?.data['features'];
     if (features is! List) return false;
     return features.whereType<Map>().any(
-      (feature) => featureInsideBbox(Map<String, dynamic>.from(feature), bbox),
+      (feature) => featureInsideBbox(feature, bbox),
     );
   }
 
@@ -684,14 +684,18 @@ class _ShelterMapState extends State<ShelterMap> {
     if (widget.snapshot != null && oldWidget.snapshot != widget.snapshot) {
       nationalEventsError = null;
     }
-    if (oldWidget.events != widget.events ||
-        oldWidget.snapshot != widget.snapshot ||
-        oldWidget.watchedLocations != widget.watchedLocations) {
+    if (widget.active &&
+        (!oldWidget.active ||
+            oldWidget.events != widget.events ||
+            oldWidget.snapshot != widget.snapshot ||
+            oldWidget.watchedLocations != widget.watchedLocations)) {
       unawaited(syncContextLayers());
     }
     if (!oldWidget.active && widget.active) {
-      unawaited(syncContextLayers());
-      unawaited(refreshNationalEvents());
+      idle();
+    } else if (oldWidget.active && !widget.active) {
+      debounce?.cancel();
+      onlineRetry?.cancel();
     }
     if (oldWidget.region != widget.region) {
       nationalSnapshot = widget.repository.cached('PL');
@@ -1113,13 +1117,14 @@ class _ShelterMapState extends State<ShelterMap> {
   }
 
   void idle() {
+    if (!widget.active) return;
     debounce?.cancel();
     debounce = Timer(const Duration(milliseconds: 350), refresh);
   }
 
   void scheduleOnlineRetry() {
     onlineRetry?.cancel();
-    if (!mounted || widget.ukraine || !ready) return;
+    if (!mounted || !widget.active || widget.ukraine || !ready) return;
     onlineRetry = Timer(const Duration(seconds: 15), () {
       if (!mounted || !ready || loading || online || widget.ukraine) {
         return;
@@ -1210,7 +1215,7 @@ class _ShelterMapState extends State<ShelterMap> {
 
   Future<void> syncContextLayers() async {
     final c = controller;
-    if (!ready || c == null || widget.ukraine) return;
+    if (!widget.active || !ready || c == null || widget.ukraine) return;
 
     final eventFeatures = contextEventFeatures(DateTime.now());
     final watchedFeatures = showWatched
@@ -1310,7 +1315,7 @@ class _ShelterMapState extends State<ShelterMap> {
 
   Future<void> refresh() async {
     final c = controller;
-    if (!ready || c == null || widget.ukraine) return;
+    if (!widget.active || !ready || c == null || widget.ukraine) return;
     final current = ++ticket;
     setState(() => loading = true);
     unawaited(refreshNationalEvents());

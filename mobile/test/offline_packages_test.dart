@@ -162,12 +162,16 @@ OfflineRegionPackage package({
   String region = '04',
   DateTime? createdAt,
   String sourceState = 'HEALTHY',
+  int shelterCount = 1,
 }) => OfflineRegionPackage.create(
   regionId: region,
   createdAt: createdAt ?? DateTime.parse('2026-09-22T10:01:00Z'),
   snapshotTimestamp: DateTime.parse('2026-09-22T10:00:00Z'),
   snapshot: snapshot(region: region, sourceState: sourceState),
-  shelters: [shelter(region: region)],
+  shelters: [
+    for (var index = 1; index <= shelterCount; index++)
+      shelter(id: 's-$index', region: region),
+  ],
   watchedLocations: const [],
   sourceTimestamps: {
     'RCB': {'state': sourceState, 'lastSuccess': '2026-09-22T10:00:00Z'},
@@ -338,8 +342,15 @@ void main() {
   test('corrupted refresh falls back to previous validated LKG', () async {
     final prefs = await SharedPreferences.getInstance();
     final store = OfflinePackageStore(prefs);
-    final first = package(createdAt: DateTime.parse('2026-09-22T10:01:00Z'));
-    final second = package(createdAt: DateTime.parse('2026-09-22T10:02:00Z'));
+    final first = package(
+      createdAt: DateTime.parse('2026-09-22T10:01:00Z'),
+      shelterCount: 800,
+    );
+    final second = package(
+      createdAt: DateTime.parse('2026-09-22T10:02:00Z'),
+      shelterCount: 800,
+    );
+    expect(first.encode().length, greaterThan(256 * 1024));
     await store.commit(first);
     await store.commit(second);
 
