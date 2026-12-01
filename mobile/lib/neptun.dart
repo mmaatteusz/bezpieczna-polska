@@ -976,8 +976,9 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
               2,
         )
         .toList();
-    if (tracks.isEmpty && _historyReplay.isEmpty)
+    if (tracks.isEmpty && _historyReplay.isEmpty) {
       return const SizedBox.shrink();
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
