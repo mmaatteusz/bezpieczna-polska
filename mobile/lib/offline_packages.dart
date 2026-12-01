@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -442,7 +443,7 @@ class OfflinePackageStore {
         continue;
       }
       try {
-        final package = OfflineRegionPackage.parse(raw);
+        final package = await _parseStoredPackage(raw);
         if (package.regionId != region) {
           throw const OfflinePackageException('ACTIVE_REGION_MISMATCH');
         }
@@ -488,6 +489,16 @@ class OfflinePackageStore {
     return result;
   }
 
+  static Future<OfflineRegionPackage> _parseStoredPackage(String raw) async {
+    // Large packages include geometry and require checksum verification.
+    if (raw.length < 256 * 1024) return OfflineRegionPackage.parse(raw);
+    return compute(
+      OfflineRegionPackage.parse,
+      raw,
+      debugLabel: 'offlinePackage',
+    );
+  }
+
   Future<OfflineRegionPackage?> load(String region) async {
     final activePointer = prefs.getString(_active(region));
     OfflinePackageException? activeError;
@@ -495,7 +506,7 @@ class OfflinePackageStore {
       final raw = await _readBlob(activePointer);
       if (raw != null) {
         try {
-          final package = OfflineRegionPackage.parse(raw);
+          final package = await _parseStoredPackage(raw);
           if (package.regionId != region) {
             throw const OfflinePackageException('ACTIVE_REGION_MISMATCH');
           }
@@ -517,7 +528,7 @@ class OfflinePackageStore {
     if (backupPointer != null) {
       final raw = await _readBlob(backupPointer);
       if (raw != null) {
-        final package = OfflineRegionPackage.parse(raw);
+        final package = await _parseStoredPackage(raw);
         if (package.regionId != region) {
           throw const OfflinePackageException('BACKUP_REGION_MISMATCH');
         }

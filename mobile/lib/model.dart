@@ -230,6 +230,11 @@ class Snapshot {
     return [...cards, ...events.where((e) => !grouped.contains(e.id))];
   }
 
+  static (String, Snapshot) _decodeResponse(List<int> bytes) {
+    final raw = utf8.decode(bytes);
+    return (raw, Snapshot.parse(raw));
+  }
+
   factory Snapshot.parse(String text) {
     final m = Map<String, dynamic>.from(jsonDecode(text) as Map);
     if (m['schemaVersion'] != 1 ||
@@ -939,10 +944,17 @@ class DataRepository {
       throw const ApiFailure(ApiFailureKind.invalidResponse);
     }
     late final String raw;
-    Snapshot s;
+    late final Snapshot s;
     try {
-      raw = utf8.decode(response.bodyBytes);
-      s = Snapshot.parse(raw);
+      final bytes = response.bodyBytes;
+      // Large responses can block rendering while decoding and validating events.
+      (raw, s) = bytes.length < 256 * 1024
+          ? Snapshot._decodeResponse(bytes)
+          : await compute(
+              Snapshot._decodeResponse,
+              bytes,
+              debugLabel: 'snapshot',
+            );
     } catch (_) {
       throw const ApiFailure(ApiFailureKind.invalidResponse);
     }

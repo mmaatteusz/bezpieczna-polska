@@ -89,6 +89,41 @@ void main() {
     },
   );
 
+  test(
+    'large snapshot responses are validated before replacing the cache',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final payload = {
+        ...data(region: 'PL'),
+        'padding': List.filled(300 * 1024, 'x').join(),
+      };
+      var next = response(payload);
+      final repo = DataRepository(
+        prefs,
+        buildApi: 'https://api.example.org',
+        client: MockClient((_) async => next),
+      );
+
+      final snapshot = await repo.refresh('PL');
+      expect(snapshot.region, 'PL');
+      final key = repo.cacheKey('PL');
+      expect(prefs.getString(key), jsonEncode(payload));
+
+      next = response({...payload, 'schemaVersion': 0});
+      await expectLater(
+        repo.refresh('PL'),
+        throwsA(
+          isA<ApiFailure>().having(
+            (failure) => failure.kind,
+            'kind',
+            ApiFailureKind.invalidResponse,
+          ),
+        ),
+      );
+      expect(prefs.getString(key), jsonEncode(payload));
+    },
+  );
+
   test('alert cards are stable for the lifetime of one snapshot', () {
     final snapshot = Snapshot.parse(jsonEncode(data()));
     expect(identical(snapshot.alertEvents, snapshot.alertEvents), isTrue);
