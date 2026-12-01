@@ -11,6 +11,7 @@ import 'map_interaction.dart';
 import 'map_render_queue.dart';
 import 'model.dart';
 import 'neptun_aviation.dart';
+import 'neptun_history_replay.dart';
 import 'neptun_markers.dart';
 import 'neptun_passenger_board.dart';
 import 'neptun_warnings.dart';
@@ -796,6 +797,13 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   bool warningSyncFailed = false;
   int warningRevision = 0;
   Timer? warningClock;
+  final _historyReplayQueue = MapRenderQueue();
+  List<NeptunHistoryObservation> _historyReplay = const [];
+  String? _historyTrackId;
+  int _historyStep = 0;
+  int _historyReplayRevision = 0;
+  Timer? _historyPlayback;
+  bool _historyReplayFailed = false;
 
   @override
   void initState() {
@@ -828,6 +836,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     ready = false;
     controller?.removeListener(_updatePulse);
     warningClock?.cancel();
+    _historyPlayback?.cancel();
     controller = null;
     super.dispose();
   }
@@ -851,6 +860,207 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       }
     }
     _updatePulse();
+  }
+
+  void _selectHistoryTrack(String? id) {
+    _historyPlayback?.cancel();
+    final tracks = widget.data?.tracks ?? const <Map<String, dynamic>>[];
+    final track = tracks.where((track) => track['id'] == id).firstOrNull;
+    final observations = track == null
+        ? const <NeptunHistoryObservation>[]
+        : NeptunHistoryObservation.fromTrack(track);
+    setState(() {
+      _historyPlayback = null;
+      _historyTrackId = id;
+      _historyStep = 0;
+      _historyReplay = observations;
+    });
+    unawaited(_renderHistoryStep());
+    if (observations.isNotEmpty) {
+      unawaited(
+        controller?.animateCamera(
+          CameraUpdate.newLatLngZoom(observations.first.point, 5),
+        ),
+      );
+    }
+  }
+
+  void _seekHistory(int index) {
+    _historyPlayback?.cancel();
+    setState(() {
+      _historyPlayback = null;
+      _historyStep = index;
+    });
+    unawaited(_renderHistoryStep());
+  }
+
+  void _toggleHistoryPlayback() {
+    if (_historyPlayback != null) {
+      _seekHistory(_historyStep);
+      return;
+    }
+    if (_historyStep == _historyReplay.length - 1) _seekHistory(0);
+    setState(() {
+      _historyPlayback = Timer.periodic(const Duration(seconds: 1), (_) {
+        final next = _historyStep + 1;
+        if (next >= _historyReplay.length - 1) {
+          _seekHistory(_historyReplay.length - 1);
+          return;
+        }
+        setState(() => _historyStep = next);
+        unawaited(_renderHistoryStep());
+      });
+    });
+  }
+
+  Future<void> _renderHistoryStep() async {
+    final c = controller;
+    if (c == null || !ready || !mounted) return;
+    final revision = ++_historyReplayRevision;
+    final observations = _historyReplay;
+    final index = _historyStep;
+    bool current() =>
+        mounted && ready && controller == c && _historyReplayRevision == revision;
+    try {
+      await _historyReplayQueue.run(
+        isCurrent: current,
+        render: (_) async {
+          final observation = observations.isEmpty ? null : observations[index];
+          final direction = index > 0
+              ? observation?.directionFrom(observations[index - 1])
+              : null;
+          await c.setGeoJsonSource('neptun-history-replay', {
+            'type': 'FeatureCollection',
+            'features': [
+              if (observation != null)
+                {
+                  'type': 'Feature',
+                  'geometry': {
+                    'type': 'Point',
+                    'coordinates': [
+                      observation.point.longitude,
+                      observation.point.latitude,
+                    ],
+                  },
+                  'properties': {
+                    'icon': direction == null
+                        ? 'neptun-history-point'
+                        : 'neptun-history-direction',
+                    'rotation': direction ?? 0,
+                  },
+                },
+            ],
+          });
+        },
+      );
+      if (current() && _historyReplayFailed) {
+        setState(() => _historyReplayFailed = false);
+      }
+    } catch (_) {
+      if (current()) setState(() => _historyReplayFailed = true);
+    }
+  }
+
+  Widget _historyControls() {
+    final tracks = (widget.data?.tracks ?? const <Map<String, dynamic>>[])
+        .where(
+          (track) => (track['observations'] as List)
+                  .cast<Map>()
+                  .where((observation) => observation['latitude'] != null)
+                  .take(2)
+                  .length ==
+              2,
+        )
+        .toList();
+    if (tracks.isEmpty && _historyReplay.isEmpty) return const SizedBox.shrink();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InputDecorator(
+          decoration: const InputDecoration(labelText: 'Trasa archiwalna'),
+          child: DropdownButtonHideUnderline(
+            child: DropdownButton<String>(
+              isExpanded: true,
+              value: tracks.any((track) => track['id'] == _historyTrackId)
+                  ? _historyTrackId
+                  : null,
+              hint: const Text('Wybierz zakończony ślad'),
+              items: [
+                for (final track in tracks)
+                  DropdownMenuItem(
+                    value: track['id'] as String,
+                    child: Text(
+                      track['title'] as String,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+              onChanged: _selectHistoryTrack,
+            ),
+          ),
+        ),
+        if (_historyReplay.isNotEmpty) ...[
+          Text(
+            'Obserwacja ${_historyStep + 1} z ${_historyReplay.length} • '
+            '${stamp(_historyReplay[_historyStep].observedAt.toIso8601String())} • '
+            'dokładność ≥ ${_historyReplay[_historyStep].precisionKm} km',
+          ),
+          const Text('Strzałka pokazuje przybliżony kierunek między obserwacjami.'),
+          Slider(
+            value: _historyStep.toDouble(),
+            max: (_historyReplay.length - 1).toDouble(),
+            divisions: _historyReplay.length - 1,
+            semanticFormatterCallback: (value) => 'Obserwacja ${value.round() + 1}',
+            onChanged: (value) => _seekHistory(value.round()),
+          ),
+          Wrap(
+            spacing: 8,
+            children: [
+              TextButton.icon(
+                onPressed: _toggleHistoryPlayback,
+                icon: Icon(_historyPlayback == null ? Icons.play_arrow : Icons.pause),
+                label: Text(_historyPlayback == null ? 'Odtwórz' : 'Wstrzymaj'),
+              ),
+              TextButton(
+                onPressed: () => _selectHistoryTrack(null),
+                child: const Text('Zamknij trasę'),
+              ),
+            ],
+          ),
+        ],
+        if (_historyReplayFailed)
+          const Text('Nie udało się wyświetlić obserwacji na mapie.'),
+      ],
+    );
+  }
+
+  String _officialWarningStatus({required bool ukrainian}) {
+    final now = DateTime.now();
+    final poland = widget.poland;
+    final ukraine = widget.ukraine;
+    final active = <String>{
+      for (final area in renderedWarnings?.byAreaId.values ??
+          const <List<NeptunWarning>>[])
+        for (final warning in area)
+          if (warning.current && warning.ukrainian == ukrainian)
+            warning.event.id,
+    };
+    return neptunWarningStatus(
+      hasData: (ukrainian ? ukraine : poland) != null,
+      online: ukrainian ? widget.ukraineOnline : widget.polandOnline,
+      fresh: warningLayersReady &&
+          warningError == null &&
+          !warningSyncFailed &&
+          renderedWarnings != null &&
+          (ukrainian
+              ? ukraine?.freshAt(now, widget.ukraineOnline) == true
+              : poland != null &&
+                  poland.sources.containsKey('IMGW_METEO') &&
+                  poland.sources.values.every(
+                    (health) => neptunWarningSourceIsFresh(health, now),
+                  )),
+      active: active.length,
+    );
   }
 
   void cameraIdle() {
@@ -1529,8 +1739,10 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
             warningSignature = signature;
           }
           if (isCurrent()) {
-            renderedWarnings = next;
-            if (warningSyncFailed) setState(() => warningSyncFailed = false);
+            setState(() {
+              renderedWarnings = next;
+              warningSyncFailed = false;
+            });
           }
         },
       );
@@ -1669,6 +1881,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     _updatePulse();
     _liveLayerSignature = null;
     _historyLayerSignature = null;
+    _historyReplayRevision++;
     _liveMarkers = const [];
     _hasPulseMarkers = false;
     lastSymbolSignature = null;
@@ -1715,6 +1928,28 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           lineOpacity: 0.55,
         ),
       );
+      for (final type in ['point', 'direction']) {
+        await c.addImage(
+          'neptun-history-$type',
+          await neptunIconPng('history-$type', pixelRatio: pixelRatio),
+        );
+      }
+      await c.addSource(
+        'neptun-history-replay',
+        const GeojsonSourceProperties(data: emptyNeptunGeoJson),
+      );
+      await c.addSymbolLayer(
+        'neptun-history-replay',
+        'neptun-history-replay-marker',
+        SymbolLayerProperties(
+          iconImage: const ['get', 'icon'],
+          iconRotate: const ['get', 'rotation'],
+          iconRotationAlignment: 'map',
+          iconAllowOverlap: true,
+          iconIgnorePlacement: true,
+          iconSize: 1 / pixelRatio,
+        ),
+      );
       await c.addSource(
         'neptun-live',
         GeojsonSourceProperties(
@@ -1753,6 +1988,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       ready = true;
       unawaited(syncSources());
       unawaited(setupContextLayers(c));
+      unawaited(_renderHistoryStep());
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -1839,9 +2075,14 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
             warningKey(neptunStaleWarningColor, 'Aktualność niepotwierdzona'),
           ],
         ),
+      if (widget.showWarnings) ...[
+        Text('Polska • ${_officialWarningStatus(ukrainian: false)}'),
+        Text('Ukraina • ${_officialWarningStatus(ukrainian: true)}'),
+      ],
+      _historyControls(),
       if (widget.showWarnings && warningError != null) Text(warningError!),
       if (widget.showWarnings && warningSyncFailed)
-        const Text('Ikony wpisów są widoczne także po oddaleniu mapy.'),
+        const Text('Nie udało się odświeżyć warstwy oficjalnych ostrzeżeń.'),
       if (_aviationUnavailable) const Text('Warstwy lotnicze są niedostępne.'),
       if (_aviation != null &&
           _visibleAviation.contains(NeptunAviationLayer.airspace))
