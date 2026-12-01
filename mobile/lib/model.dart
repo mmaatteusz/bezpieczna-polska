@@ -100,15 +100,6 @@ class SafetyEvent {
       (data['_incident'] as Map?)?['revision'] as int? ??
       data['revision'] as int;
   String? get incidentId => (data['_incident'] as Map?)?['id'] as String?;
-  Iterable<String> get instructions {
-    final raw = data['instructions'];
-    if (raw is! List) return const [];
-    return raw
-        .whereType<String>()
-        .map((item) => item.trim())
-        .where((item) => item.isNotEmpty);
-  }
-
   List<SafetyEvent> get reports =>
       (data['_reports'] as List?)?.cast<SafetyEvent>() ?? [this];
   bool get hasConflictingReports =>
@@ -121,8 +112,9 @@ class SafetyEvent {
     final items = data['_reports'] == null
         ? (data['sources'] as List).cast<Map>()
         : reports.expand((e) => (e.data['sources'] as List).cast<Map>());
-    return {for (final s in items) s['id']: Map<String, dynamic>.from(s)}.values
-        .toList();
+    return {
+      for (final s in items) s['id']: Map<String, dynamic>.from(s),
+    }.values.toList();
   }
 
   bool get isRcb => sources.any((s) => s['id'] == 'RCB');
@@ -355,8 +347,9 @@ class Snapshot {
           data[national ? 'nationalStatus' : 'status']['validUntil'] as String,
         ),
       ) &&
-      !DateTime.parse(data['serverTime'] as String)
-          .isAfter(now.add(const Duration(seconds: 30)));
+      !DateTime.parse(
+        data['serverTime'] as String,
+      ).isAfter(now.add(const Duration(seconds: 30)));
   String statusText(
     DateTime now, {
     required bool online,
@@ -930,7 +923,7 @@ class DataRepository {
     Future<http.Response> fetch({String? mode}) => _get(
       u.replace(
         path: '${u.path}/v1/snapshot',
-        queryParameters: {'regionId': r, if (mode != null) 'mode': mode},
+        queryParameters: {'regionId': r, 'mode': ?mode},
       ),
       timeout: const Duration(seconds: 45),
     );

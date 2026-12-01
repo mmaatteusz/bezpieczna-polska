@@ -194,8 +194,9 @@ class _ShelterMapState extends State<ShelterMap> {
     final national = nationalSnapshot;
     if (local == null || local.region != 'PL') return national;
     if (national == null ||
-        DateTime.parse(local.data['serverTime'] as String)
-            .isAfter(DateTime.parse(national.data['serverTime'] as String))) {
+        DateTime.parse(
+          local.data['serverTime'] as String,
+        ).isAfter(DateTime.parse(national.data['serverTime'] as String))) {
       return local;
     }
     return national;
@@ -731,13 +732,15 @@ class _ShelterMapState extends State<ShelterMap> {
         await c.setStyle(offlineStyle);
         if (mounted) {
           setState(
-            () => message = 'OFFLINE MAPA • podkład sieciowy nie odpowiedział. Uruchomiono lokalne płótno dla zapisanych overlayów.',
+            () => message =
+                'OFFLINE MAPA • podkład sieciowy nie odpowiedział. Uruchomiono lokalne płótno dla zapisanych overlayów.',
           );
         }
       } catch (_) {
         if (mounted) {
           setState(
-            () => message = 'Nie udało się uruchomić ani podkładu online, ani lokalnego płótna mapy.',
+            () => message =
+                'Nie udało się uruchomić ani podkładu online, ani lokalnego płótna mapy.',
           );
         }
       }
@@ -772,13 +775,21 @@ class _ShelterMapState extends State<ShelterMap> {
       await c.setSymbolIconAllowOverlap(true);
       await c.setSymbolIconIgnorePlacement(true);
       if (!widget.ukraine) {
-        final voivodeships = jsonDecode(
-          await rootBundle.loadString('assets/poland_voivodeships_min.geojson'),
-        ) as Map<String, dynamic>;
+        final voivodeships =
+            jsonDecode(
+                  await rootBundle.loadString(
+                    'assets/poland_voivodeships_min.geojson',
+                  ),
+                )
+                as Map<String, dynamic>;
         try {
-          final rawAnchors = jsonDecode(
-            await rootBundle.loadString('assets/poland_powiat_centroids.json'),
-          ) as Map<String, dynamic>;
+          final rawAnchors =
+              jsonDecode(
+                    await rootBundle.loadString(
+                      'assets/poland_powiat_centroids.json',
+                    ),
+                  )
+                  as Map<String, dynamic>;
           final rawPowiaty = rawAnchors['powiaty'];
           if (rawAnchors['schemaVersion'] != 2 || rawPowiaty is! Map) {
             throw const FormatException('Niepoprawne centroidy TERYT');
@@ -2434,8 +2445,9 @@ class _ShelterMapState extends State<ShelterMap> {
           Text(
             currentRadiation == null
                 ? message
-                : RadiationData.parse(currentRadiation)
-                      .measurementText(DateTime.now(), currentRadiationOnline),
+                : RadiationData.parse(
+                    currentRadiation,
+                  ).measurementText(DateTime.now(), currentRadiationOnline),
           ),
           const Text(
             'Komunikaty PAA znajdziesz w zakładce Alerty. Brak punktów na mapie nie pozwala ocenić sytuacji radiacyjnej.',

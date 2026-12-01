@@ -84,7 +84,9 @@ void main() {
     await tester.tap(find.text('Alerty').last);
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Wszystkie').first);
+    await tester.tap(find.text('Filtry i wyszukiwanie'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Wszystkie'));
     await tester.pumpAndSettle();
     final alertsScroll = find
         .descendant(
@@ -99,13 +101,11 @@ void main() {
     );
     expect(find.text('Duży pożar magazynu'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.byType(DropdownButton<String>),
+      find.widgetWithText(FilterChip, 'Bezpieczeństwo'),
       -250,
       scrollable: alertsScroll,
     );
-    await tester.tap(find.byType(DropdownButton<String>));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Bezpieczeństwo'));
+    await tester.tap(find.widgetWithText(FilterChip, 'Bezpieczeństwo'));
     await tester.pumpAndSettle();
     await tester.scrollUntilVisible(
       find.text('Duży pożar magazynu'),
@@ -114,14 +114,12 @@ void main() {
     );
     expect(find.text('Duży pożar magazynu'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.byType(DropdownButton<String>),
+      find.widgetWithText(FilterChip, 'Bezpieczeństwo'),
       -250,
       scrollable: alertsScroll,
     );
-    await tester.tap(find.byType(DropdownButton<String>));
-    await tester.pumpAndSettle();
-    expect(find.text('Pogoda'), findsOneWidget);
-    expect(find.text('Cyber'), findsOneWidget);
-    expect(find.text('Granica'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, 'Pogoda'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, 'Cyber'), findsOneWidget);
+    expect(find.widgetWithText(FilterChip, 'Granica'), findsOneWidget);
   });
 }

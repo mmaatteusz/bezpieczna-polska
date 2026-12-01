@@ -132,9 +132,9 @@ class _AlertsScreenState extends State<AlertsScreen> {
     final needle = query.trim().toLowerCase();
     if (needle.isEmpty) return true;
 
-    final areaText = _safeAreas(event)
-        .map((code) => regions[code] ?? code)
-        .join(' ');
+    final areaText = _safeAreas(
+      event,
+    ).map((code) => regions[code] ?? code).join(' ');
     final text =
         '${event.title} ${event.description} ${safetySourceLabel(event)} $areaText'
             .toLowerCase();
@@ -149,8 +149,9 @@ class _AlertsScreenState extends State<AlertsScreen> {
       };
 
   int _sortItems(_AlertDisplayItem a, _AlertDisplayItem b) {
-    final severity = safetyEventPriority(a.event)
-        .compareTo(safetyEventPriority(b.event));
+    final severity = safetyEventPriority(
+      a.event,
+    ).compareTo(safetyEventPriority(b.event));
     if (severity != 0) return severity;
     if (a.news != null && b.news != null) {
       return b.news!.time.compareTo(a.news!.time);

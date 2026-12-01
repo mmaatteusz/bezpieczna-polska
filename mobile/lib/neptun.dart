@@ -1388,9 +1388,13 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
 
   Future<void> setupContextLayers(MapLibreMapController c) async {
     try {
-      final raw = jsonDecode(
-        await rootBundle.loadString('assets/poland_warning_boundaries.geojson'),
-      ) as Map;
+      final raw =
+          jsonDecode(
+                await rootBundle.loadString(
+                  'assets/poland_warning_boundaries.geojson',
+                ),
+              )
+              as Map;
       if (!mounted || controller != c) return;
       final features = (raw['features'] as List).cast<Map>();
       polishBoundaries = {
