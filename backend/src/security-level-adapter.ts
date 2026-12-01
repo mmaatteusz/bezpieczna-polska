@@ -5,7 +5,7 @@ import {eventSchema,type Event} from './domain.js';
 import {securityLevelSchema,type SecurityLevel} from './security-level.js';
 import type {SourceAdapter} from './source-adapter.js';
 export const LEVELS_INDEX='https://www.gov.pl/web/rcb/komunikaty';
-const VERSION='security-levels-html/1.0.0';
+const VERSION='security-levels-html/1.1.0';
 const clean=(v:string)=>v.replace(/\s+/g,' ').trim();
 const months=['stycznia','lutego','marca','kwietnia','maja','czerwca','lipca','sierpnia','września','października','listopada','grudnia'];
 const stems:Record<string,string>={'02':'dolnośląsk','04':'kujawsko-pomorsk','06':'lubelsk','08':'lubusk','10':'łódzk','12':'małopolsk','14':'mazowieck','16':'opolsk','18':'podkarpack','20':'podlask','22':'pomorsk','24':'śląsk','26':'świętokrzysk','28':'warmińsko-mazursk','30':'wielkopolsk','32':'zachodniopomorsk'};
@@ -22,7 +22,7 @@ export function parseLevelsIndex(html:string,url=LEVELS_INDEX){
  return {links,oldest:dates.sort()[0],next};
 }
 function validity(text:string,kind:'od'|'do'){
- const pattern=new RegExp(`${kind} (?:dnia )?(\\d{1,2}) (${months.join('|')}) (\\d{4}) (?:r\\.|roku),? ${kind} godz\\. (\\d{2})[.:](\\d{2})`,'iu');
+ const pattern=new RegExp(`${kind} (?:dnia )?(\\d{1,2}) (${months.join('|')}) (\\d{4})(?: (?:r\\.|roku),?|,) ${kind} godz\\. (\\d{2})[.:](\\d{2})`,'iu');
  const m=text.match(pattern);if(!m)throw new Error('LEVELS_VALIDITY_UNPARSED');
  const d=DateTime.fromObject({year:+m[3],month:months.indexOf(m[2].toLowerCase())+1,day:+m[1],hour:+m[4],minute:+m[5]},{zone:'Europe/Warsaw'});
  if(!d.isValid||d.getPossibleOffsets().length!==1)throw new Error('LEVELS_VALIDITY_INVALID');
@@ -39,11 +39,11 @@ export function parseLevelsArticle(html:string,url:string,now=new Date()):Event[
  if(!rows.length||rows.length>50)throw new Error('LEVELS_DECISIONS_MISSING');
  const dedup=new Map<string,Event>();
  rows.each((_,el)=>{
-  const text=clean($(el).text()),order=text.match(/^nr\s+(\d+)\s+z dnia\s+\d{1,2}\s+\p{L}+\s+(\d{4})/iu);
+  const text=clean($(el).text()),order=text.match(/^nr\s+(\d+)\s+z dnia\s+(?:\d{1,2}\s+\p{L}+\s+|\d{1,2}\.\d{1,2}\.)(\d{4})\b/iu);
   const tokens=[...text.matchAll(/\(stopień\s+(ALFA|BRAVO|CHARLIE|DELTA)(?:[-– ](CRP))?\)/gu)];
   if(!order||tokens.length!==1)throw new Error('LEVELS_DECISION_UNPARSED');
   const token=tokens[0],type=token[2]?'CRP':'PHYSICAL',level=token[1] as SecurityLevel['level'];
-  const area=text.slice(token.index!+token[0].length).split(/,?\s*obowiązuje\s+od/iu)[0].trim();
+  const area=text.slice(token.index!+token[0].length).split(/,?\s*obowiązuj(?:e|ą)\s+od/iu)[0].trim();
   let scope:SecurityLevel['scope'],regions:string[];
   if(/poza granicami Rzeczypospolitej Polskiej/.test(area)&&/infrastruktur/.test(area)){scope='EXTRATERRITORIAL_INFRASTRUCTURE';regions=[];}
   else if(/linii kolejowych|infrastruktur/.test(area)){scope='INFRASTRUCTURE';regions=/województw/.test(area)?Object.entries(stems).filter(([,s])=>new RegExp(`(?<![\\p{L}-])${s}\\p{L}*`,'iu').test(area)).map(([id])=>id):['PL'];}

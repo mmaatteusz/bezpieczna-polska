@@ -158,6 +158,11 @@ class _OfflineDataScreenState extends State<OfflineDataScreen> {
                         : null,
                   ),
                   const SizedBox(height: 12),
+                  const Text(
+                    'Pakiet zawiera komunikaty i punkty schronienia. '
+                    'Podkład mapowy wymaga internetu.',
+                  ),
+                  const SizedBox(height: 8),
                   FilledButton.icon(
                     onPressed: busyRegion == null
                         ? () => _download(selectedRegion)

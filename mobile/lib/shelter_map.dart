@@ -14,6 +14,7 @@ import 'map_layers.dart';
 import 'official_map_warnings.dart';
 import 'map_render_queue.dart';
 import 'model.dart';
+import 'neptun_warnings.dart';
 import 'shelters.dart';
 import 'shelter_markers.dart';
 import 'ui/safety_event_card.dart';
@@ -112,6 +113,8 @@ class ShelterMap extends StatefulWidget {
   final Snapshot? snapshot;
   final Map<String, dynamic>? radiation;
   final bool radiationOnline;
+  final Snapshot? regionalSnapshot;
+  final bool regionalOnline;
   final List<SafetyEvent> events;
   final List<WatchedLocation> watchedLocations;
   final void Function(SafetyEvent) openEvent;
@@ -122,6 +125,8 @@ class ShelterMap extends StatefulWidget {
     this.snapshot,
     this.radiation,
     this.radiationOnline = false,
+    this.regionalSnapshot,
+    this.regionalOnline = false,
     required this.events,
     required this.watchedLocations,
     required this.openEvent,
@@ -158,8 +163,10 @@ class _ShelterMapState extends State<ShelterMap> {
   MapViewport? viewport;
   GpsInterferenceViewport? gpsInterference;
   MapRequest? renderedRequest;
-  Snapshot? nationalSnapshot;
+  Snapshot? nationalSnapshot, freshlyFetchedNationalSnapshot;
   List<OfficialWarningFeed> directFeeds = const [];
+  PolishWarningMapData? nationalWarnings;
+  bool nationalWarningsOnline = false;
   DateTime? nationalEventsUpdatedAt, radiationLastFetch;
   Map<String, dynamic>? radiationOverride;
   Map<String, List<double>> administrativeAnchors = const {};
@@ -187,9 +194,8 @@ class _ShelterMapState extends State<ShelterMap> {
     final national = nationalSnapshot;
     if (local == null || local.region != 'PL') return national;
     if (national == null ||
-        DateTime.parse(
-          local.data['serverTime'] as String,
-        ).isAfter(DateTime.parse(national.data['serverTime'] as String))) {
+        DateTime.parse(local.data['serverTime'] as String)
+            .isAfter(DateTime.parse(national.data['serverTime'] as String))) {
       return local;
     }
     return national;
@@ -197,6 +203,7 @@ class _ShelterMapState extends State<ShelterMap> {
 
   List<OfficialWarningFeed> get newerDirectFeeds {
     final snapshot = currentNationalSnapshot;
+    if (nationalWarningsOnline) return const [];
     if (snapshot == null) return directFeeds;
     if (nationalEventsError == null && snapshot.freshAt(DateTime.now())) {
       return const [];
@@ -208,7 +215,13 @@ class _ShelterMapState extends State<ShelterMap> {
   }
 
   List<SafetyEvent> get contextEvents {
-    final base = currentNationalSnapshot?.alertEvents ?? widget.events;
+    if (nationalWarningsOnline && nationalWarnings != null) {
+      return nationalWarnings!.events;
+    }
+    final base =
+        currentNationalSnapshot?.alertEvents ??
+        nationalWarnings?.events ??
+        widget.events;
     final feeds = newerDirectFeeds;
     if (feeds.isEmpty) return base;
     final replaced = feeds.map((feed) => feed.source).toSet();
@@ -233,6 +246,54 @@ class _ShelterMapState extends State<ShelterMap> {
       }
     }
     return events.values.toList();
+  }
+
+  String warningLayerStatus({required bool imgw, required bool hasMarkers}) {
+    final snapshot = currentNationalSnapshot;
+    final hasLiveFeed = nationalWarningsOnline && nationalWarnings != null;
+    if (!hasLiveFeed &&
+        snapshot == null &&
+        nationalWarnings == null &&
+        newerDirectFeeds.isEmpty) {
+      if (nationalEventsLoading) return 'Pobieranie danych…';
+      return widget.regionalSnapshot == null
+          ? 'Dane niedostępne'
+          : 'Dane krajowe niedostępne · widok regionalny';
+    }
+    final now = DateTime.now();
+    final liveSnapshot =
+        snapshot != null &&
+        (identical(snapshot, freshlyFetchedNationalSnapshot) ||
+            identical(snapshot, widget.regionalSnapshot) &&
+                widget.regionalOnline) &&
+        snapshot.freshAt(now);
+    if (!hasLiveFeed && !liveSnapshot) {
+      if (newerDirectFeeds.isNotEmpty) return 'Częściowe dane źródeł';
+      return 'Ostatni zapis';
+    }
+    final sources = hasLiveFeed
+        ? nationalWarnings!.sources.values
+        : (snapshot!.data['sources'] as List).whereType<Map>();
+    final matching = sources.where((source) {
+      if (source['enabled'] == false) return false;
+      final id = source['id'];
+      final isImgw = id == 'IMGW_METEO' || id == 'IMGW_HYDRO';
+      return imgw ? isImgw : !isImgw && source['sourceClass'] == 'STATUS';
+    });
+    final current =
+        matching.isNotEmpty &&
+        matching.every((source) {
+          final last = DateTime.tryParse('${source['lastSuccess'] ?? ''}');
+          final maxAge = source['maxAgeSeconds'];
+          return source['state'] == 'HEALTHY' &&
+              last != null &&
+              maxAge is num &&
+              maxAge > 0 &&
+              !last.isAfter(now.add(const Duration(seconds: 30))) &&
+              now.difference(last).inMilliseconds < maxAge * 1000;
+        });
+    if (!current) return 'Aktualność danych niepotwierdzona';
+    return hasMarkers ? 'Widoczne w kadrze' : 'Brak znaczników w kadrze';
   }
 
   List<double>? visibleLegendBbox;
@@ -555,6 +616,7 @@ class _ShelterMapState extends State<ShelterMap> {
     nationalSnapshot = widget.repository.cached('PL');
     directFeeds = widget.repository.officialMapWarnings.cached();
     widget.repository.officialMapWarnings.addListener(updateDirectWarnings);
+    nationalWarnings = widget.repository.cachedPolishWarningMap(overview: true);
     clock = Timer.periodic(const Duration(minutes: 1), (_) {
       if (!mounted || !widget.active) return;
       setState(() {});
@@ -669,15 +731,13 @@ class _ShelterMapState extends State<ShelterMap> {
         await c.setStyle(offlineStyle);
         if (mounted) {
           setState(
-            () => message =
-                'OFFLINE MAPA • podkład sieciowy nie odpowiedział. Uruchomiono lokalne płótno dla zapisanych overlayów.',
+            () => message = 'OFFLINE MAPA • podkład sieciowy nie odpowiedział. Uruchomiono lokalne płótno dla zapisanych overlayów.',
           );
         }
       } catch (_) {
         if (mounted) {
           setState(
-            () => message =
-                'Nie udało się uruchomić ani podkładu online, ani lokalnego płótna mapy.',
+            () => message = 'Nie udało się uruchomić ani podkładu online, ani lokalnego płótna mapy.',
           );
         }
       }
@@ -712,21 +772,13 @@ class _ShelterMapState extends State<ShelterMap> {
       await c.setSymbolIconAllowOverlap(true);
       await c.setSymbolIconIgnorePlacement(true);
       if (!widget.ukraine) {
-        final voivodeships =
-            jsonDecode(
-                  await rootBundle.loadString(
-                    'assets/poland_voivodeships_min.geojson',
-                  ),
-                )
-                as Map<String, dynamic>;
+        final voivodeships = jsonDecode(
+          await rootBundle.loadString('assets/poland_voivodeships_min.geojson'),
+        ) as Map<String, dynamic>;
         try {
-          final rawAnchors =
-              jsonDecode(
-                    await rootBundle.loadString(
-                      'assets/poland_powiat_centroids.json',
-                    ),
-                  )
-                  as Map<String, dynamic>;
+          final rawAnchors = jsonDecode(
+            await rootBundle.loadString('assets/poland_powiat_centroids.json'),
+          ) as Map<String, dynamic>;
           final rawPowiaty = rawAnchors['powiaty'];
           if (rawAnchors['schemaVersion'] != 2 || rawPowiaty is! Map) {
             throw const FormatException('Niepoprawne centroidy TERYT');
@@ -1049,10 +1101,8 @@ class _ShelterMapState extends State<ShelterMap> {
     }
     final now = DateTime.now();
     if (!force &&
-        (currentNationalSnapshot?.freshAt(now) == true ||
-            (nationalEventsUpdatedAt != null &&
-                now.difference(nationalEventsUpdatedAt!) <
-                    const Duration(minutes: 1)))) {
+        nationalEventsUpdatedAt != null &&
+        now.difference(nationalEventsUpdatedAt!) < const Duration(minutes: 1)) {
       return;
     }
     setState(() => nationalEventsLoading = true);
@@ -1070,13 +1120,26 @@ class _ShelterMapState extends State<ShelterMap> {
     } else {
       slowSnapshot = Timer(const Duration(seconds: 4), readDirect);
     }
+    final generation = repository.dataGeneration;
     try {
+      try {
+        final data = await repository.refreshPolishWarningMap(overview: true);
+        if (!mounted || generation != repository.dataGeneration) return;
+        nationalWarnings = data;
+        nationalWarningsOnline = true;
+        nationalEventsError = null;
+        return;
+      } catch (_) {
+        if (!mounted || generation != repository.dataGeneration) return;
+        nationalWarningsOnline = false;
+      }
       final snapshot = await repository.refresh('PL');
-      if (!mounted) return;
-      nationalSnapshot = snapshot;
+      if (!mounted || generation != repository.dataGeneration) return;
+      nationalSnapshot = freshlyFetchedNationalSnapshot = snapshot;
       nationalEventsError = null;
     } catch (error) {
-      if (!mounted) return;
+      if (!mounted || generation != repository.dataGeneration) return;
+      freshlyFetchedNationalSnapshot = null;
       if (error is ApiFailure && error.kind != ApiFailureKind.notConfigured) {
         readDirect();
       }
@@ -1087,10 +1150,11 @@ class _ShelterMapState extends State<ShelterMap> {
       slowSnapshot?.cancel();
       nationalEventsUpdatedAt = DateTime.now();
       nationalEventsLoading = false;
+      if (mounted && generation == repository.dataGeneration) {
+        setState(() {});
+        unawaited(syncContextLayers());
+      }
     }
-    if (!mounted) return;
-    await syncContextLayers();
-    if (mounted) setState(() {});
   }
 
   Future<void> syncContextLayers() async {
@@ -2231,6 +2295,7 @@ class _ShelterMapState extends State<ShelterMap> {
                     : nationalEventsLoading
                     ? 'Pobieranie ostrzeżeń dla Polski…'
                     : (currentNationalSnapshot == null &&
+                              nationalWarnings == null &&
                               newerDirectFeeds.isEmpty
                           ? 'Brak danych ostrzeżeń dla całej Polski.'
                           : 'Brak znaczników dla włączonych warstw.'),
@@ -2247,6 +2312,16 @@ class _ShelterMapState extends State<ShelterMap> {
               ),
           ],
           const SizedBox(height: 6),
+          if (showEvents)
+            Text(
+              'Alerty: ${warningLayerStatus(imgw: false, hasMarkers: legendAlertsVisible)}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          if (showImgw)
+            Text(
+              'IMGW: ${warningLayerStatus(imgw: true, hasMarkers: legendImgwVisible)}',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
           if (showShelters && !shelterZoomVisible)
             Align(
               alignment: Alignment.centerLeft,
@@ -2359,9 +2434,8 @@ class _ShelterMapState extends State<ShelterMap> {
           Text(
             currentRadiation == null
                 ? message
-                : RadiationData.parse(
-                    currentRadiation,
-                  ).measurementText(DateTime.now(), currentRadiationOnline),
+                : RadiationData.parse(currentRadiation)
+                      .measurementText(DateTime.now(), currentRadiationOnline),
           ),
           const Text(
             'Komunikaty PAA znajdziesz w zakładce Alerty. Brak punktów na mapie nie pozwala ocenić sytuacji radiacyjnej.',

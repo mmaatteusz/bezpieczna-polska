@@ -35,6 +35,8 @@ class SafetyMapScreen extends StatelessWidget {
       ShelterMap(
         snapshot: snapshot?.region == 'PL' ? snapshot : nationalSnapshot,
         active: active,
+        regionalSnapshot: snapshot,
+        regionalOnline: online,
         radiation: snapshot?.data['radiation'],
         radiationOnline: online,
         events: events,

@@ -10,6 +10,8 @@ import 'package:bezpieczna_polska/map_layers.dart';
 
 import 'national_map_alerts_test.dart' show eventFixture;
 
+import 'start_alert_regression_test.dart' show warning;
+
 Map<String, dynamic> data({String region = '04'}) {
   final status = {
     'displayText': 'Brak aktywnych ostrzeżeń',
@@ -46,6 +48,47 @@ void main() {
       expect(repository.region, 'PL');
     },
   );
+  test(
+    'mobile national snapshot resolves incident references after reload',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final event = warning(id: 'a');
+      final payload = {
+        ...data(region: 'PL'),
+        'snapshotMode': 'mobile',
+        'historyLimited': true,
+        'events': [event.data],
+        'incidents': [
+          {
+            'id': 'INC-test',
+            'revision': 1,
+            'primaryEventId': event.id,
+            'relatedEventIds': [event.id],
+            'hasConflictingReports': false,
+          },
+        ],
+      };
+      final repo = DataRepository(
+        prefs,
+        buildApi: 'https://api.example.org',
+        client: MockClient((req) async {
+          expect(req.url.queryParameters, {'regionId': 'PL', 'mode': 'mobile'});
+          return response(payload);
+        }),
+      );
+
+      expect(
+        (await repo.refresh('PL')).alertEvents.single.incidentId,
+        'INC-test',
+      );
+      expect(
+        prefs.getString(repo.cacheKey('PL')),
+        isNot(contains('"reports"')),
+      );
+      expect(repo.cached('PL')!.alertEvents.single.reports.single.id, 'a');
+    },
+  );
+
   test('alert cards are stable for the lifetime of one snapshot', () {
     final snapshot = Snapshot.parse(jsonEncode(data()));
     expect(identical(snapshot.alertEvents, snapshot.alertEvents), isTrue);
@@ -112,7 +155,7 @@ void main() {
         client: MockClient((request) async {
           expect(request.url.queryParameters, {
             'regionId': 'PL',
-            'mode': 'compact',
+            'mode': 'mobile',
           });
           return response(compact);
         }),
@@ -135,27 +178,24 @@ void main() {
   test(
     'stale data never presents current green',
     () => expect(
-      Snapshot.parse(
-        jsonEncode(data()),
-      ).statusText(DateTime.parse('2026-09-18T10:02:00Z'), online: true),
+      Snapshot.parse(jsonEncode(data()))
+          .statusText(DateTime.parse('2026-09-18T10:02:00Z'), online: true),
       'Brak bieżącej oceny sytuacji',
     ),
   );
   test(
     'offline immediately invalidates current status',
     () => expect(
-      Snapshot.parse(
-        jsonEncode(data()),
-      ).statusText(DateTime.parse('2026-09-18T10:00:10Z'), online: false),
+      Snapshot.parse(jsonEncode(data()))
+          .statusText(DateTime.parse('2026-09-18T10:00:10Z'), online: false),
       'Brak bieżącej oceny sytuacji',
     ),
   );
   test(
     'future server clock is not trusted',
     () => expect(
-      Snapshot.parse(
-        jsonEncode(data()),
-      ).freshAt(DateTime.parse('2026-09-17T10:00:00Z')),
+      Snapshot.parse(jsonEncode(data()))
+          .freshAt(DateTime.parse('2026-09-17T10:00:00Z')),
       false,
     ),
   );

@@ -67,8 +67,10 @@ export class Store{
   if(options.reconcile!==false)
    await this.db.transaction(async db=>{const s=new Store(db);await s.reconcileIncidents(await s.events());});
  }
- async events():Promise<Event[]>{
-  const rows=await this.db.all('SELECT r.payload FROM event_revisions r JOIN (SELECT event_id,MAX(revision) AS rev FROM event_revisions GROUP BY event_id) last ON r.event_id=last.event_id AND r.revision=last.rev');
+ async events({activeOnly=false}:{activeOnly?:boolean}={}):Promise<Event[]>{
+  const payload=this.db.kind==='postgres'?'r.payload::jsonb':'r.payload';
+  const filter=activeOnly?` WHERE ${payload}->>'lifecycle'='ACTIVE'`:'';
+  const rows=await this.db.all('SELECT r.payload FROM event_revisions r JOIN (SELECT event_id,MAX(revision) AS rev FROM event_revisions GROUP BY event_id) last ON r.event_id=last.event_id AND r.revision=last.rev'+filter);
   return rows.map(r=>eventSchema.parse(JSON.parse(r.payload as string))).sort((a,b)=>(b.publishedAt??b.publicationDate??'').localeCompare(a.publishedAt??a.publicationDate??'')||a.id.localeCompare(b.id));
  }
  async snapshot(){return this.db.transaction(async db=>{const s=new Store(db);const events=await s.events();return {events,health:await s.health(),incidents:await s.incidents(),radiationMeasurements:await s.radiationMeasurements()};});}

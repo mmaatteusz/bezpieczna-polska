@@ -9,6 +9,8 @@ const _recentKey = '__RECENT__';
 
 class AlertsScreen extends StatefulWidget {
   final List<SafetyEvent> events;
+  final bool checking, current, hasSavedData, historyLimited;
+  final String? error;
   final void Function(SafetyEvent) onOpenEvent;
   final Future<void> Function() onRefresh;
   final Map<String, int> readRevisions;
@@ -16,6 +18,11 @@ class AlertsScreen extends StatefulWidget {
   const AlertsScreen({
     super.key,
     required this.events,
+    this.checking = false,
+    this.current = true,
+    this.hasSavedData = false,
+    this.historyLimited = false,
+    this.error,
     required this.onOpenEvent,
     required this.onRefresh,
     this.readRevisions = const {},
@@ -125,9 +132,9 @@ class _AlertsScreenState extends State<AlertsScreen> {
     final needle = query.trim().toLowerCase();
     if (needle.isEmpty) return true;
 
-    final areaText = _safeAreas(
-      event,
-    ).map((code) => regions[code] ?? code).join(' ');
+    final areaText = _safeAreas(event)
+        .map((code) => regions[code] ?? code)
+        .join(' ');
     final text =
         '${event.title} ${event.description} ${safetySourceLabel(event)} $areaText'
             .toLowerCase();
@@ -142,9 +149,8 @@ class _AlertsScreenState extends State<AlertsScreen> {
       };
 
   int _sortItems(_AlertDisplayItem a, _AlertDisplayItem b) {
-    final severity = safetyEventPriority(
-      a.event,
-    ).compareTo(safetyEventPriority(b.event));
+    final severity = safetyEventPriority(a.event)
+        .compareTo(safetyEventPriority(b.event));
     if (severity != 0) return severity;
     if (a.news != null && b.news != null) {
       return b.news!.time.compareTo(a.news!.time);
@@ -385,6 +391,34 @@ class _AlertsScreenState extends State<AlertsScreen> {
     };
 
     final entries = <WidgetBuilder>[
+      if (!widget.checking && !widget.current)
+        (context) => Card(
+          child: ListTile(
+            leading: const Icon(Icons.cloud_off_outlined),
+            title: const Text('Nie można sprawdzić aktualnych alertów'),
+            subtitle: Text(
+              [
+                if (widget.error != null) widget.error!,
+                if (widget.hasSavedData) 'Wyświetlasz ostatni zapis.',
+                if (widget.error == null && !widget.hasSavedData)
+                  'Bieżące dane źródeł są niekompletne lub niedostępne.',
+              ].join(' '),
+            ),
+            trailing: IconButton(
+              tooltip: 'Odśwież alerty',
+              onPressed: widget.onRefresh,
+              icon: const Icon(Icons.refresh),
+            ),
+          ),
+        ),
+      if (widget.checking) (_) => const LinearProgressIndicator(),
+      if (widget.historyLimited && lifecycle != 'Aktywne')
+        (_) => const Padding(
+          padding: EdgeInsets.symmetric(vertical: 8),
+          child: Text(
+            'Widok krajowy zawiera ograniczoną historię komunikatów.',
+          ),
+        ),
       _filters,
       if (items.isNotEmpty)
         (context) => Padding(
@@ -399,7 +433,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
         ),
     ];
 
-    if (items.isEmpty) {
+    if (items.isEmpty && widget.current && !widget.checking) {
       entries.add(
         (context) => const Padding(
           padding: EdgeInsets.only(top: 14),

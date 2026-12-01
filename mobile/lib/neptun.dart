@@ -3,14 +3,18 @@ import 'dart:convert';
 import 'dart:math' show Point;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 import 'map_interaction.dart';
+import 'map_render_queue.dart';
 import 'model.dart';
 import 'neptun_aviation.dart';
 import 'neptun_markers.dart';
 import 'neptun_passenger_board.dart';
+import 'neptun_warnings.dart';
+import 'ukraine.dart';
 
 export 'neptun_markers.dart' show neptunIconPng, neptunMapIconId;
 
@@ -406,12 +410,25 @@ class _NeptunScreenState extends State<NeptunScreen> {
   NeptunData? snapshot;
   bool loading = false, online = false, refreshing = false;
   String? error;
-  Timer? timer;
+  Timer? timer, warningsTimer;
+  PolishWarningMapData? poland;
+  UkraineData? ukraine;
+  bool polandOnline = false, ukraineOnline = false;
+  bool refreshingWarnings = false, showWarnings = true;
 
   @override
   void initState() {
     super.initState();
     snapshot = widget.repository.cachedNeptun();
+    if (widget.showMap) {
+      poland = widget.repository.cachedPolishWarningMap();
+      ukraine = widget.repository.cachedUkraine();
+      unawaited(refreshWarnings());
+      warningsTimer = Timer.periodic(
+        const Duration(seconds: 45),
+        (_) => unawaited(refreshWarnings()),
+      );
+    }
     if (widget.repository.api.isNotEmpty) unawaited(refresh());
     timer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (mounted && widget.repository.api.isNotEmpty) {
@@ -423,7 +440,60 @@ class _NeptunScreenState extends State<NeptunScreen> {
   @override
   void dispose() {
     timer?.cancel();
+    warningsTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> refreshWarnings() async {
+    if (!mounted ||
+        !widget.showMap ||
+        refreshingWarnings ||
+        widget.repository.api.isEmpty) {
+      return;
+    }
+    refreshingWarnings = true;
+    final repository = widget.repository;
+    final generation = repository.dataGeneration;
+    bool isCurrent() =>
+        mounted &&
+        widget.repository == repository &&
+        repository.dataGeneration == generation;
+    try {
+      await Future.wait([
+        repository.refreshPolishWarningMap().then<void>(
+          (result) {
+            if (isCurrent()) {
+              setState(() {
+                poland = result;
+                polandOnline = true;
+              });
+            }
+          },
+          onError: (Object _) {
+            if (isCurrent()) setState(() => polandOnline = false);
+          },
+        ),
+        repository.refreshUkraine().then<void>(
+          (result) {
+            if (isCurrent()) {
+              setState(() {
+                ukraine = result;
+                ukraineOnline = true;
+              });
+            }
+          },
+          onError: (Object _) {
+            if (isCurrent()) setState(() => ukraineOnline = false);
+          },
+        ),
+      ]);
+    } finally {
+      refreshingWarnings = false;
+    }
+  }
+
+  Future<void> refreshDisplay() async {
+    await Future.wait([refresh(), refreshWarnings()]);
   }
 
   Future<void> refresh({bool silent = false}) async {
@@ -546,7 +616,6 @@ class _NeptunScreenState extends State<NeptunScreen> {
   Widget build(BuildContext context) {
     final threats = snapshot?.liveThreats ?? const <Map<String, dynamic>>[];
     final tracks = snapshot?.tracks ?? const <Map<String, dynamic>>[];
-    final liveState = snapshot?.live['state']?.toString() ?? 'UNAVAILABLE';
     final isLive =
         online &&
         snapshot != null &&
@@ -558,14 +627,14 @@ class _NeptunScreenState extends State<NeptunScreen> {
           IconButton(
             onPressed: loading || widget.repository.api.isEmpty
                 ? null
-                : refresh,
+                : refreshDisplay,
             icon: const Icon(Icons.refresh),
             tooltip: 'Odśwież NEPTUN',
           ),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: refresh,
+        onRefresh: refreshDisplay,
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
@@ -579,7 +648,7 @@ class _NeptunScreenState extends State<NeptunScreen> {
                       ? 'LIVE • ${threats.length} aktywnych wpisów'
                       : snapshot == null
                       ? 'BRAK DANYCH BIEŻĄCYCH'
-                      : '$liveState • ostatnia poprawna kopia',
+                      : 'Ostatni zapis',
                 ),
                 subtitle: Text(
                   snapshot == null
@@ -590,13 +659,41 @@ class _NeptunScreenState extends State<NeptunScreen> {
             ),
             if (loading) const LinearProgressIndicator(),
             if (error != null) Text(error!),
-            if (widget.showMap && snapshot != null)
+            if (widget.showMap) ...[
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  FilterChip(
+                    label: const Text('Oficjalne ostrzeżenia'),
+                    selected: showWarnings,
+                    onSelected: (value) => setState(() => showWarnings = value),
+                  ),
+                  ActionChip(
+                    label: const Text('Strefy PAŻP ↗'),
+                    onPressed: () =>
+                        widget.openSource('https://airspace.pansa.pl/map'),
+                  ),
+                  ActionChip(
+                    label: const Text('Loty we Flightradar24 ↗'),
+                    onPressed: () => widget.openSource(
+                      'https://www.flightradar24.com/50.4,25.2/6',
+                    ),
+                  ),
+                ],
+              ),
               NeptunMap(
-                data: snapshot!,
+                data: snapshot,
                 animateLive: isLive,
                 client: widget.repository.client,
+                poland: poland,
+                ukraine: ukraine,
+                polandOnline: polandOnline,
+                ukraineOnline: ukraineOnline,
+                showWarnings: showWarnings,
                 openSource: widget.openSource,
               ),
+            ],
             const SizedBox(height: 8),
             TextButton.icon(
               onPressed: () => widget.openSource('https://neptun.in.ua/'),
@@ -643,7 +740,10 @@ class _NeptunScreenState extends State<NeptunScreen> {
 }
 
 class NeptunMap extends StatefulWidget {
-  final NeptunData data;
+  final NeptunData? data;
+  final PolishWarningMapData? poland;
+  final UkraineData? ukraine;
+  final bool polandOnline, ukraineOnline, showWarnings;
   final bool animateLive;
   final http.Client? client;
   final void Function(String)? openSource;
@@ -653,6 +753,11 @@ class NeptunMap extends StatefulWidget {
     required this.data,
     this.animateLive = true,
     this.client,
+    this.poland,
+    this.ukraine,
+    this.polandOnline = false,
+    this.ukraineOnline = false,
+    this.showWarnings = true,
     this.openSource,
   });
 
@@ -684,11 +789,22 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   NeptunPassengerBoard? _board;
   Timer? _boardTimer;
   bool _boardLoading = false;
+  final warningQueue = MapRenderQueue();
+  Map<String, Map> polishBoundaries = {};
+  NeptunWarnings? renderedWarnings;
+  String? warningSignature, warningError;
+  bool warningSyncFailed = false;
+  int warningRevision = 0;
+  Timer? warningClock;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    warningClock = Timer.periodic(
+      const Duration(seconds: 15),
+      (_) => unawaited(syncWarnings()),
+    );
   }
 
   @override
@@ -711,6 +827,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     _pulseClock.stop();
     ready = false;
     controller?.removeListener(_updatePulse);
+    warningClock?.cancel();
     controller = null;
     super.dispose();
   }
@@ -718,7 +835,15 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   @override
   void didUpdateWidget(covariant NeptunMap oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (ready && oldWidget.data.data != widget.data.data) {
+    if (!ready) return;
+    if (oldWidget.poland != widget.poland ||
+        oldWidget.ukraine != widget.ukraine ||
+        oldWidget.polandOnline != widget.polandOnline ||
+        oldWidget.ukraineOnline != widget.ukraineOnline ||
+        oldWidget.showWarnings != widget.showWarnings) {
+      unawaited(syncWarnings());
+    }
+    if (oldWidget.data != widget.data) {
       if (cameraMoving || syncInProgress) {
         syncPending = true;
       } else {
@@ -746,7 +871,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         _hasPulseMarkers &&
         widget.animateLive &&
         (state == null || state == AppLifecycleState.resumed) &&
-        widget.data.isFreshLive(DateTime.now().toUtc());
+        widget.data?.isFreshLive(DateTime.now().toUtc()) == true;
   }
 
   void _updatePulse() {
@@ -808,7 +933,9 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     syncInProgress = true;
     final data = widget.data;
     try {
-      final markers = neptunLiveMarkerFeatures(data);
+      final markers = data == null
+          ? <Map<String, dynamic>>[]
+          : neptunLiveMarkerFeatures(data);
       final liveSignature = jsonEncode(markers);
       if (_liveLayerSignature != liveSignature) {
         await c.setGeoJsonSource('neptun-live', {
@@ -822,7 +949,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         _updatePulse();
         await refreshSymbols();
       }
-      final history = data.data['map'] as Map<String, dynamic>;
+      final history = data?.data['map'] ?? emptyNeptunGeoJson;
       final historySignature = jsonEncode(history);
       if (_historyLayerSignature != historySignature &&
           mounted &&
@@ -1142,20 +1269,26 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     if (!ready || c == null || !mounted) return;
     try {
       debugPrint('NEPTUN native tap: $point');
-      final features = await c.queryRenderedFeatures(point, const [
-        'neptun-live-hit-points',
-      ], null);
+      final data = widget.data;
+      final features = data == null
+          ? const []
+          : await c.queryRenderedFeatures(point, const [
+              'neptun-live-hit-points',
+            ], null);
       if (!mounted) return;
-      if (features.isEmpty) {
-        await _showAviationDetails(c, point);
+      final candidates = <String, Map<String, dynamic>>{};
+      if (data != null) {
+        for (final feature in features.whereType<Map>()) {
+          final item = neptunThreatForFeature(data, feature);
+          if (item != null) candidates[item['id'] as String] = item;
+        }
+      }
+      if (candidates.isEmpty) {
+        if (!await openWarningsAt(c, point)) {
+          await _showAviationDetails(c, point);
+        }
         return;
       }
-      final candidates = <String, Map<String, dynamic>>{};
-      for (final feature in features.whereType<Map>()) {
-        final item = neptunThreatForFeature(widget.data, feature);
-        if (item != null) candidates[item['id'] as String] = item;
-      }
-      if (!mounted || candidates.isEmpty) return;
       debugPrint('NEPTUN selected entries: ${candidates.length}');
       Map<String, dynamic>? threat;
       if (candidates.length == 1) {
@@ -1253,6 +1386,275 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> setupContextLayers(MapLibreMapController c) async {
+    try {
+      final raw = jsonDecode(
+        await rootBundle.loadString('assets/poland_warning_boundaries.geojson'),
+      ) as Map;
+      if (!mounted || controller != c) return;
+      final features = (raw['features'] as List).cast<Map>();
+      polishBoundaries = {
+        for (final feature in features)
+          feature['properties']['teryt'] as String: feature['geometry'] as Map,
+      };
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => warningError = 'Granice obszarów Polski są niedostępne.',
+        );
+      }
+    }
+    if (!mounted || controller != c) return;
+
+    try {
+      await c.addSource(
+        'neptun-official',
+        const GeojsonSourceProperties(data: emptyNeptunGeoJson),
+      );
+      await c.addFillLayer(
+        'neptun-official',
+        'neptun-official-areas',
+        const FillLayerProperties(
+          fillColor: ['get', 'color'],
+          fillOpacity: 0.48,
+        ),
+        belowLayerId: 'neptun-history-lines',
+      );
+      await c.addLineLayer(
+        'neptun-official',
+        'neptun-official-outlines',
+        const LineLayerProperties(lineColor: ['get', 'color'], lineWidth: 1.5),
+        belowLayerId: 'neptun-history-lines',
+        enableInteraction: false,
+      );
+      warningLayersReady = true;
+      await syncWarnings();
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () =>
+              warningError = 'Warstwa oficjalnych ostrzeżeń jest niedostępna.',
+        );
+      }
+    }
+
+    if (!mounted || controller != c) return;
+    if (!mounted || controller != c || polishBoundaries.isEmpty) return;
+    try {
+      await c.addSource(
+        'neptun-polish-borders',
+        GeojsonSourceProperties(
+          data: {
+            'type': 'FeatureCollection',
+            'features': [
+              for (final entry in polishBoundaries.entries)
+                if (entry.key == 'PL' || entry.key.length == 2)
+                  {
+                    'type': 'Feature',
+                    'geometry': entry.value,
+                    'properties': {'national': entry.key == 'PL'},
+                  },
+            ],
+          },
+        ),
+      );
+      await c.addLineLayer(
+        'neptun-polish-borders',
+        'neptun-province-borders',
+        const LineLayerProperties(
+          lineColor: '#526a87',
+          lineWidth: 0.8,
+          lineOpacity: 0.48,
+        ),
+        filter: [
+          '==',
+          ['get', 'national'],
+          false,
+        ],
+        belowLayerId: 'neptun-history-lines',
+        enableInteraction: false,
+      );
+      await c.addLineLayer(
+        'neptun-polish-borders',
+        'neptun-country-border',
+        const LineLayerProperties(
+          lineColor: '#283e63',
+          lineWidth: 2.2,
+          lineOpacity: 0.85,
+        ),
+        filter: [
+          '==',
+          ['get', 'national'],
+          true,
+        ],
+        belowLayerId: 'neptun-history-lines',
+        enableInteraction: false,
+      );
+    } catch (_) {
+      if (mounted && warningError == null) {
+        setState(
+          () => warningError = 'Nie udało się wyświetlić granic Polski.',
+        );
+      }
+    }
+  }
+
+  bool warningLayersReady = false;
+
+  Future<void> syncWarnings() async {
+    final c = controller;
+    if (!mounted || c == null || !ready || !warningLayersReady) return;
+    final revision = ++warningRevision;
+    try {
+      await warningQueue.run(
+        isCurrent: () =>
+            mounted && controller == c && revision == warningRevision,
+        render: (isCurrent) async {
+          final next = NeptunWarnings(
+            now: DateTime.now(),
+            polishBoundaries: polishBoundaries,
+            poland: widget.showWarnings ? widget.poland : null,
+            ukraine: widget.showWarnings ? widget.ukraine : null,
+            polandOnline: widget.polandOnline,
+            ukraineOnline: widget.ukraineOnline,
+          );
+          // Only rewrite the native source when visible geometry or colors change.
+          final signature = jsonEncode(next.geoJson);
+          if (signature != warningSignature) {
+            await c.setGeoJsonSource('neptun-official', next.geoJson);
+            warningSignature = signature;
+          }
+          if (isCurrent()) {
+            renderedWarnings = next;
+            if (warningSyncFailed) setState(() => warningSyncFailed = false);
+          }
+        },
+      );
+    } catch (_) {
+      if (mounted && warningRevision == revision) {
+        setState(() => warningSyncFailed = true);
+      }
+    }
+  }
+
+  Future<bool> openWarningsAt(
+    MapLibreMapController c,
+    Point<double> point,
+  ) async {
+    final warnings = renderedWarnings;
+    if (!widget.showWarnings || warnings == null || warnings.areas.isEmpty) {
+      return false;
+    }
+    final hits = await c.queryRenderedFeatures(point, const [
+      'neptun-official-areas',
+    ], null);
+    if (!mounted || renderedWarnings != warnings || !widget.showWarnings) {
+      return false;
+    }
+    final found = <String, NeptunWarning>{};
+    for (final hit in hits.whereType<Map>()) {
+      final id = hit['properties']?['areaId'];
+      for (final warning in warnings.byAreaId[id] ?? const <NeptunWarning>[]) {
+        found[warning.event.id] = warning;
+      }
+    }
+    if (found.isEmpty) return false;
+    final items = found.values.toList()
+      ..sort((a, b) {
+        if (a.current != b.current) return a.current ? -1 : 1;
+        return b.level.compareTo(a.level);
+      });
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetContext).height * 0.72,
+          ),
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            children: [
+              if (items.length > 1)
+                Text(
+                  'Ostrzeżenia w tym miejscu',
+                  style: Theme.of(sheetContext).textTheme.titleLarge,
+                ),
+              for (final warning in items)
+                if (items.length == 1)
+                  ...warningDetails(warning)
+                else
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: Text(warning.event.title),
+                    subtitle: Text(
+                      warning.current
+                          ? 'Aktualne wg źródła'
+                          : 'Aktualność niepotwierdzona',
+                    ),
+                    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: warningDetails(warning, includeTitle: false),
+                  ),
+            ],
+          ),
+        ),
+      ),
+    );
+    return true;
+  }
+
+  List<Widget> warningDetails(
+    NeptunWarning warning, {
+    bool includeTitle = true,
+  }) {
+    final event = warning.event;
+    final instructions = (event.data['instructions'] as List? ?? [])
+        .whereType<String>();
+    final area = event.data['locationText'];
+    return [
+      if (includeTitle)
+        Text(event.title, style: Theme.of(context).textTheme.titleLarge),
+      Text(
+        warning.current ? 'Aktualne wg źródła' : 'Aktualność niepotwierdzona',
+      ),
+      if (area is String && area.isNotEmpty) Text('Obszar: $area'),
+      Text('Od: ${stamp(event.data['validFrom'])}'),
+      Text('Do: ${stamp(event.data['validTo'])}'),
+      const SizedBox(height: 8),
+      Text(event.description),
+      if (event.sources.any((source) => source['id'] == 'IMGW_METEO'))
+        const Text('Źródło danych: IMGW-PIB. Dane zostały przetworzone.'),
+      if (instructions.isNotEmpty) ...[
+        const SizedBox(height: 8),
+        Text('Zalecenia źródła', style: Theme.of(context).textTheme.titleSmall),
+        for (final instruction in instructions) Text(instruction),
+      ],
+      for (final source in event.sources)
+        TextButton.icon(
+          onPressed: widget.openSource == null
+              ? null
+              : () => widget.openSource!(source['url'] as String),
+          icon: const Icon(Icons.open_in_new),
+          label: Text(source['name'] as String),
+        ),
+    ];
+  }
+
+  Widget warningKey(String hex, String label) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(
+        Icons.square_rounded,
+        size: 13,
+        color: Color(int.parse(hex.substring(1), radix: 16) | 0xff000000),
+      ),
+      const SizedBox(width: 4),
+      Text(label, style: Theme.of(context).textTheme.labelSmall),
+    ],
+  );
+
   Future<void> styled() async {
     if (!mounted) return;
     final c = controller;
@@ -1296,7 +1698,9 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     try {
       await c.addSource(
         'neptun-history',
-        GeojsonSourceProperties(data: widget.data.data['map']),
+        GeojsonSourceProperties(
+          data: widget.data?.data['map'] ?? emptyNeptunGeoJson,
+        ),
       );
       await c.addLineLayer(
         'neptun-history',
@@ -1343,7 +1747,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       await c.setSymbolIconIgnorePlacement(true);
       if (!mounted || controller != c) return;
       ready = true;
-      await syncSources();
+      unawaited(syncSources());
+      unawaited(setupContextLayers(c));
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -1385,7 +1790,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
               defaultValue: 'https://tiles.openfreemap.org/styles/fiord',
             ),
             initialCameraPosition: const CameraPosition(
-              target: LatLng(49, 31),
+              target: LatLng(50.4, 25.2),
               zoom: 5,
             ),
             onMapCreated: (c) {
@@ -1418,6 +1823,21 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
                 ),
         ),
       ),
+      const SizedBox(height: 6),
+      if (widget.showWarnings)
+        Wrap(
+          spacing: 12,
+          runSpacing: 4,
+          children: [
+            for (final entry in neptunWarningColors.entries)
+              warningKey(entry.value, 'Polska · poziom ${entry.key}'),
+            warningKey(neptunUkraineWarningColor, 'Ukraina · alarm'),
+            warningKey(neptunStaleWarningColor, 'Aktualność niepotwierdzona'),
+          ],
+        ),
+      if (widget.showWarnings && warningError != null) Text(warningError!),
+      if (widget.showWarnings && warningSyncFailed)
+        const Text('Ikony wpisów są widoczne także po oddaleniu mapy.'),
       if (_aviationUnavailable) const Text('Warstwy lotnicze są niedostępne.'),
       if (_aviation != null &&
           _visibleAviation.contains(NeptunAviationLayer.airspace))

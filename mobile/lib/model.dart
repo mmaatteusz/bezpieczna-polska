@@ -1,6 +1,7 @@
 import 'ukraine.dart';
 import 'official_map_warnings.dart';
 import 'neptun.dart';
+import 'neptun_warnings.dart';
 import 'radiation.dart';
 
 import 'dart:async';
@@ -33,22 +34,20 @@ String apiFailureMessage(Object error) {
     return switch (error.kind) {
       ApiFailureKind.notConfigured =>
         'Aplikacja nie ma skonfigurowanego połączenia z backendem.',
-      ApiFailureKind.timeout =>
-        'Serwer nie odpowiedział na czas. Zachowano ostatnią poprawną kopię danych.',
+      ApiFailureKind.timeout => 'Serwer nie odpowiedział na czas.',
       ApiFailureKind.network =>
-        'Brak połączenia z serwerem. Sprawdź internet; zapisane dane pozostają dostępne.',
+        'Nie można połączyć się z serwerem. Sprawdź połączenie z internetem.',
       ApiFailureKind.rateLimited =>
         'Serwer chwilowo ogranicza liczbę zapytań. Spróbuj ponownie za moment.',
       ApiFailureKind.server =>
-        'Usługa jest chwilowo niedostępna. Zachowano ostatnią poprawną kopię danych.',
-      ApiFailureKind.invalidResponse =>
-        'Serwer zwrócił niepoprawne dane. Nie zastąpiono ostatniej poprawnej kopii.',
+        'Serwer zgłosił błąd. Spróbuj ponownie za chwilę.',
+      ApiFailureKind.invalidResponse => 'Serwer zwrócił niepoprawną odpowiedź.',
     };
   }
   if (error is ShelterVersionChanged) {
     return 'Zbiór schronień został zaktualizowany. Odświeżono listę od początku.';
   }
-  return 'Nie udało się pobrać danych. Zachowano ostatnią poprawną kopię.';
+  return 'Nie udało się pobrać danych.';
 }
 
 const regions = <String, String>{
@@ -101,6 +100,15 @@ class SafetyEvent {
       (data['_incident'] as Map?)?['revision'] as int? ??
       data['revision'] as int;
   String? get incidentId => (data['_incident'] as Map?)?['id'] as String?;
+  Iterable<String> get instructions {
+    final raw = data['instructions'];
+    if (raw is! List) return const [];
+    return raw
+        .whereType<String>()
+        .map((item) => item.trim())
+        .where((item) => item.isNotEmpty);
+  }
+
   List<SafetyEvent> get reports =>
       (data['_reports'] as List?)?.cast<SafetyEvent>() ?? [this];
   bool get hasConflictingReports =>
@@ -113,9 +121,8 @@ class SafetyEvent {
     final items = data['_reports'] == null
         ? (data['sources'] as List).cast<Map>()
         : reports.expand((e) => (e.data['sources'] as List).cast<Map>());
-    return {
-      for (final s in items) s['id']: Map<String, dynamic>.from(s),
-    }.values.toList();
+    return {for (final s in items) s['id']: Map<String, dynamic>.from(s)}.values
+        .toList();
   }
 
   bool get isRcb => sources.any((s) => s['id'] == 'RCB');
@@ -243,6 +250,9 @@ class Snapshot {
     final compact =
         m['snapshotMode'] == 'compact' &&
         (m['omittedSections'] as List?)?.contains('incidentReports') == true;
+    final incidentReportsById = m['snapshotMode'] == 'mobile'
+        ? {for (final event in events) event.id: event.data}
+        : null;
     final incidents = m['incidents'];
     if (incidents != null) {
       if (incidents is! List) {
@@ -251,6 +261,14 @@ class Snapshot {
       final assigned = <String>{};
       final byId = {for (final event in events) event.id: event};
       for (final i in incidents) {
+        if (incidentReportsById != null &&
+            i is Map &&
+            i['relatedEventIds'] is List) {
+          i['reports'] = [
+            for (final id in i['relatedEventIds'] as List)
+              incidentReportsById[id],
+          ];
+        }
         if (i is! Map ||
             i['id'] is! String ||
             i['revision'] is! int ||
@@ -337,9 +355,8 @@ class Snapshot {
           data[national ? 'nationalStatus' : 'status']['validUntil'] as String,
         ),
       ) &&
-      !DateTime.parse(
-        data['serverTime'] as String,
-      ).isAfter(now.add(const Duration(seconds: 30)));
+      !DateTime.parse(data['serverTime'] as String)
+          .isAfter(now.add(const Duration(seconds: 30)));
   String statusText(
     DateTime now, {
     required bool online,
@@ -649,12 +666,24 @@ class DataRepository {
     return item;
   }
 
+  String? watchedLocationLastCheck(String id) =>
+      prefs.getString('watched_location_checked:$id');
+
+  Future<void> recordWatchedLocationCheck(String id, DateTime time) async {
+    if (!watchedLocations.any((item) => item.id == id)) return;
+    await prefs.setString(
+      'watched_location_checked:$id',
+      time.toUtc().toIso8601String(),
+    );
+  }
+
   Future<void> removeWatchedLocation(String id) async {
     final next = watchedLocations.where((e) => e.id != id).toList();
     await prefs.setString(
       watchedLocationsKey,
       jsonEncode(next.map((e) => e.toJson()).toList()),
     );
+    await prefs.remove('watched_location_checked:$id');
   }
 
   bool get dark => prefs.getBool('dark') ?? true;
@@ -787,6 +816,57 @@ class DataRepository {
     return result;
   }
 
+  String get polishWarningMapCacheKey => 'map-warnings:$api';
+  String _warningMapCacheKey(bool overview) =>
+      overview ? 'map-overview:$api' : polishWarningMapCacheKey;
+
+  PolishWarningMapData? cachedPolishWarningMap({bool overview = false}) {
+    try {
+      final raw = prefs.getString(_warningMapCacheKey(overview));
+      return raw == null
+          ? null
+          : PolishWarningMapData.parse(raw, overview: overview);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<PolishWarningMapData> refreshPolishWarningMap({
+    bool overview = false,
+  }) async {
+    final ticket = _generation,
+        key = _warningMapCacheKey(overview),
+        u = _apiUri();
+    final response = await _get(
+      u.replace(
+        path: '${u.path}/v1/map/polish-warnings',
+        queryParameters: overview ? {'mode': 'overview'} : null,
+      ),
+    );
+    if (response.statusCode != 200) _responseFailure(response);
+    if (response.bodyBytes.length > 1024 * 1024) {
+      throw const ApiFailure(ApiFailureKind.invalidResponse);
+    }
+    late final PolishWarningMapData result;
+    late final String raw;
+    try {
+      raw = utf8.decode(response.bodyBytes);
+      result = PolishWarningMapData.parse(raw, overview: overview);
+    } catch (_) {
+      throw const ApiFailure(ApiFailureKind.invalidResponse);
+    }
+    if (ticket != _generation) throw StateError('Konfiguracja zmieniona');
+    for (final other in prefs.getKeys().where(
+      (k) =>
+          k.startsWith(overview ? 'map-overview:' : 'map-warnings:') &&
+          k != key,
+    )) {
+      await prefs.remove(other);
+    }
+    if (prefs.getString(key) != raw) await prefs.setString(key, raw);
+    return result;
+  }
+
   String get neptunCacheKey => 'neptun:$api';
   NeptunData? cachedNeptun() {
     try {
@@ -847,27 +927,29 @@ class DataRepository {
     final key = cacheKey(r);
     final u = _apiUri();
     const maxSnapshotBytes = 4 * 1024 * 1024;
-    Future<http.Response> fetch({required bool compact}) => _get(
+    Future<http.Response> fetch({String? mode}) => _get(
       u.replace(
         path: '${u.path}/v1/snapshot',
-        queryParameters: {'regionId': r, if (compact) 'mode': 'compact'},
+        queryParameters: {'regionId': r, if (mode != null) 'mode': mode},
       ),
       timeout: const Duration(seconds: 45),
     );
     final national = r == 'PL';
-    var response = await fetch(compact: national);
+    var response = await fetch(mode: national ? 'mobile' : null);
     if (!national &&
         response.statusCode == 200 &&
         response.bodyBytes.length > maxSnapshotBytes) {
-      response = await fetch(compact: true);
+      response = await fetch(mode: 'compact');
     }
     if (response.statusCode != 200) _responseFailure(response);
     if (response.bodyBytes.length > maxSnapshotBytes) {
       throw const ApiFailure(ApiFailureKind.invalidResponse);
     }
+    late final String raw;
     Snapshot s;
     try {
-      s = Snapshot.parse(utf8.decode(response.bodyBytes));
+      raw = utf8.decode(response.bodyBytes);
+      s = Snapshot.parse(raw);
     } catch (_) {
       throw const ApiFailure(ApiFailureKind.invalidResponse);
     }
@@ -877,7 +959,7 @@ class DataRepository {
         'Dane odrzucone po zmianie konfiguracji lub usunięciu kopii',
       );
     }
-    await prefs.setString(key, jsonEncode(s.data));
+    await prefs.setString(key, raw);
     return s;
   }
 
@@ -1070,7 +1152,9 @@ class DataRepository {
                   k.startsWith('snapshot:') ||
                   k.startsWith('seen:') ||
                   k.startsWith('shelters:') ||
-                  k.startsWith('map:'),
+                  k.startsWith('map:') ||
+                  k.startsWith('map-warnings:') ||
+                  k.startsWith('map-overview:'),
             )
             .toList()) {
       await prefs.remove(k);
