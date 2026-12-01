@@ -50,6 +50,20 @@ class PolishWarningMapData {
   }
 }
 
+bool _isImgwSource(Object? id) =>
+    id == 'IMGW' || (id is String && id.startsWith('IMGW_'));
+
+bool neptunPolishWarningSourcesAreFresh(
+  PolishWarningMapData data,
+  DateTime now,
+) {
+  final sources = data.sources.entries.where(
+    (source) => !_isImgwSource(source.key),
+  );
+  return sources.isNotEmpty &&
+      sources.every((source) => neptunWarningSourceIsFresh(source.value, now));
+}
+
 bool neptunWarningSourceIsFresh(Map? health, DateTime now) {
   final age = health?['maxAgeSeconds'];
   final last = DateTime.tryParse('${health?['lastSuccess'] ?? ''}');
@@ -148,12 +162,10 @@ class NeptunWarnings {
           event.data['officialWarning'] != true ||
           event.data['isDemo'] == true ||
           event.hasPoint ||
+          event.sources.any((source) => _isImgwSource(source['id'])) ||
           !event.sources.any((source) => (source['tier'] as int) <= 2)) {
         continue;
       }
-      // IMGW publishes precise county codes for meteorological warnings.
-      // Hydrological warnings often refer to river basins, for which province
-      // outlines would imply a larger area than the source reports.
       final teryt = mapEventTerytCodes(event);
       final scopes = teryt.isNotEmpty
           ? teryt
