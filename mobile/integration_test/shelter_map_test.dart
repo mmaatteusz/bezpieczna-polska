@@ -237,7 +237,7 @@ void main() {
           nationalRequests.length == 2 && state.nationalEventsLoading == false,
     );
     for (final request in nationalRequests) {
-      expect(request.queryParameters, {'regionId': 'PL', 'mode': 'compact'});
+      expect(request.queryParameters, {'regionId': 'PL', 'mode': 'mobile'});
     }
     expect(state.nationalEventsError, isNull);
     expect(
