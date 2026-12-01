@@ -34,7 +34,7 @@ void main() {
     'name': 'IMGW',
     'url': 'https://danepubliczne.imgw.pl/',
   };
-  const hydro = {...meteo, 'id': 'IMGW_HYDRO'};
+  final hydro = {...meteo, 'id': 'IMGW_HYDRO'};
 
   Map<String, dynamic> event(String id) => {
     'id': id,
