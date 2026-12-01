@@ -13,7 +13,7 @@ Bezpieczna Polska zbiera komunikaty z oficjalnych źródeł, pokazuje ich zasię
 [![Regresja i kontrola wydania](https://github.com/mmaatteusz/bezpieczna-polska/actions/workflows/production-release.yml/badge.svg?branch=main)](https://github.com/mmaatteusz/bezpieczna-polska/actions/workflows/production-release.yml)
 [![Aktualizacja APK](https://github.com/mmaatteusz/bezpieczna-polska/actions/workflows/android-update-compat.yml/badge.svg?branch=main)](https://github.com/mmaatteusz/bezpieczna-polska/actions/workflows/android-update-compat.yml)
 
-> Aplikacja jest niezależnym projektem w fazie beta. Nie jest państwowym systemem alarmowym i nie zastępuje Alertu RCB, numeru 112 ani komunikatów służb. Brak komunikatów nie oznacza braku zagrożenia.
+> Aplikacja jest niezależnym projektem. Nie jest państwowym systemem alarmowym i nie zastępuje Alertu RCB, numeru 112 ani komunikatów służb. Brak komunikatów nie oznacza braku zagrożenia.
 
 ## Stan projektu i pobieranie
 
@@ -30,9 +30,9 @@ APK pobieraj z [GitHub Releases](https://github.com/mmaatteusz/bezpieczna-polska
 | Produkcyjny AAB | Przesłanie do Google Play; nie jest plikiem do zwykłej instalacji na telefonie |
 | `SHA256SUMS.txt` | Sprawdzenie integralności artefaktów konkretnego wydania |
 
-Workflow `Auto bump prerelease on main` synchronizuje wersję backendu, klienta i dokumentacji oraz uruchamia build testowego APK. Samo podbicie wersji nie oznacza publikacji w sklepie ani wdrożenia backendu. Więcej: [kanały Android, podpisy i wydania](docs/PRODUCTION_RUNBOOK.md).
+Workflow `Auto bump prerelease on main` obsługuje numerację prerelease i uruchamia build testowego APK. Samo podbicie wersji nie oznacza publikacji w sklepie ani wdrożenia backendu. Więcej: [kanały Android, podpisy i wydania](docs/PRODUCTION_RUNBOOK.md).
 
-**Pierwsze stabilne wydanie** ma numer 1.0.0. [Informacje o wydaniu](docs/releases/1.0.0.md) opisują pakiet produkcyjny. Gotowe pliki APK i AAB będą dostępne w GitHub Releases po weryfikacji podpisu i wdrożenia Oracle.
+**Wydanie 1.0.0 jest przygotowane do publikacji.** Przy sprawdzeniu 1 grudnia 2026 r. API Oracle działało na wersji 0.1.0-beta.6, a próba automatycznego wdrożenia 1.0.0 zakończyła się przekroczeniem czasu połączenia SSH. Produkcyjne APK i AAB 1.0.0 wymagają wdrożenia backendu oraz przejścia kontroli wydania. [Informacje o wydaniu](docs/releases/1.0.0.md).
 
 Workflow [Publish Android beta](.github/workflows/beta-release.yml) dla commita oznaczonego `[release-beta]` czeka na pełną regresję i kontrolę infrastruktury, wdraża jego dokładny SHA na Oracle, a następnie publikuje prerelease z przetestowanym APK ARM64 i sumą SHA-256. APK zawiera konfigurację Firebase. Backend przed wysyłką ponownie sprawdza preferencje urządzenia; zakończenie alarmu UkraineAlarm wywnioskowane tylko ze zniknięcia z feedu nie powoduje push (pozostaje w historii).
 
@@ -41,7 +41,7 @@ Marker `[release-beta-test]` publikuje **wydanie testowe Androida** po tych samy
 Marker `[release-play-bundle]` razem z markerem beta zleca także budowę AAB `pl.bezpiecznapolska` do testów Play Console. Wymaga istniejącego podpisu produkcyjnego, osobnej aplikacji Firebase i publicznej polityki prywatności. AAB przechodzi weryfikację podpisu, struktury, pakietu i versionCode; nie zastępuje APK preview. Zwykła bramka wydania produkcyjnego nadal wymaga zgodnej wersji i SHA backendu. Jawne wydanie beta zachowuje przygotowany numer i nie uruchamia dodatkowego automatycznego podbicia.
 
 
-Po ręcznym wdrożeniu na VM można wznowić publikację przez `workflow_dispatch` w `Publish Android beta`: dokładny `target_sha`, ID udanej regresji z pusha na `main` oraz tryb `verified-backend`. Workflow wymaga zgodnej wersji i SHA działającego backendu, gotowego PostgreSQL/PostGIS oraz pełnego audytu API. Nie potrzebuje wtedy ponownego połączenia SSH. Procedura: [Oracle](infra/oracle/README.md).
+Po ręcznym wdrożeniu na VM publikację stabilnego wydania uruchamia workflow `Production infrastructure and release gate` z opcją `publish_release`. Wymaga zgodności wersji i SHA backendu z wydaniem, gotowego PostgreSQL/PostGIS oraz konfiguracji podpisu i Firebase. Procedura: [Oracle](infra/oracle/README.md).
 
 ## Funkcje obecne na `main`
 
@@ -51,7 +51,7 @@ Po ręcznym wdrożeniu na VM można wznowić publikację przez `workflow_dispatc
 | Mapa | Warstwy komunikatów, IMGW, schronień i PAA; granice województw, szczegóły obiektów i legenda zależna od widoku. |
 | Schronienia | Lista, wyszukiwanie, najbliższe punkty i przejście do zewnętrznej nawigacji. Wpis w katalogu nie gwarantuje otwarcia ani dostępności obiektu. |
 | PAA | Komunikaty i pomiary promieniowania z datą oraz źródłem. |
-| NEPTUN | Dane live odświeżane co około 5 sekund, szczegóły wpisów i historyczne ślady. Ikony typów pozostają widoczne po oddaleniu mapy; dotknięcie nakładających się punktów pozwala wybrać wpis. Położenie jest celowo przybliżone; ikona nie określa kierunku lotu. |
+| NEPTUN | Bieżące wpisy, odtwarzanie opublikowanych śladów historycznych i warstwa oficjalnych ostrzeżeń bez IMGW. Opcjonalna warstwa lotów pasażerskich Flightradar24 wymaga konfiguracji API na backendzie. Położenia zagrożeń są przybliżone. |
 | Ukraina | Warstwa UkraineAlarm API v3, gdy backend ma klucz. Alarmy Ukrainy nie zmieniają statusu Polski. |
 | GNSS / GPS | Dzienne dane GPSJAM o dokładności pozycji samolotów oraz odnośnik do zewnętrznej mapy RTGMS. GPSJAM nie jest pomiarem GPS telefonu ani samodzielnym dowodem zagłuszania. |
 | Obserwowane miejsca i push | Zapis miejsc, wybór kategorii, rejestracja urządzenia i rzeczywisty test push przez backend. |
@@ -76,11 +76,13 @@ Wyniki wcześniejszych audytów są zapisami z konkretnego dnia. [Stan infrastru
 
 | Priorytet | Zadanie | Stan pracy |
 | --- | --- | --- |
+| P0 | Wdrożenie 1.0.0 na Oracle i publikacja APK/AAB | Poprzednia próba SSH zakończyła się timeoutem; po wdrożeniu wymagane są kontrola runtime i publikacja |
 | P0 | Precyzyjna sytuacja lokalna na Start, świeżość wszystkich istotnych źródeł | Kod zintegrowany; pozostaje próba na rzeczywistym Androidzie |
 | P0 | Wygaśnięcie push, odrzucanie starych komunikatów i otwieranie właściwego alertu | Kod zintegrowany: TTL, ponowna kontrola aktualności i otwieranie alertu; pozostaje test urządzenia |
 | P0 | Pełna polityka prywatności, publiczny kontakt, retencja i Data safety | [Polityka prywatności](docs/PRIVACY_POLICY.md) zawiera administratora i publiczny kontakt; pozostają ograniczenia retencji beta oraz weryfikacja formularza [Data safety](docs/PLAY_DATA_SAFETY.md) |
 | P0 | TalkBack, duży tekst, odmowa GPS/push, słaba sieć i dłuższe działanie mapy | Próby z rzeczywistymi użytkownikami pozostają do wykonania |
 | P1 | Poprzedni publiczny APK → nowy APK z zachowaniem danych i push | [Kontrola artefaktów i procedura](docs/ANDROID_RELEASE_MIGRATION.md) są w repozytorium; pełny test migracji pozostaje do wykonania |
+| P1 | Flightradar24 | Kod jest na `main`; wymagane są dostęp API, sprawdzenie uprawnień i kosztów oraz konfiguracja i test danych na żywo |
 | P1 | Wydajność backendu i monitoring przed większym ruchem | Aktualizacja różnic, metryki i opcjonalne role procesów są w kodzie; [pomiary i wdrożenie](docs/BACKEND_CAPACITY.md) wymagają weryfikacji na hoście |
 
 Pozostałe zadania i kolejność wdrożeń: [ROADMAP.md](docs/ROADMAP.md). [Integracja 17 PR-ów](docs/PR_INTEGRATION_2026-10-04.md) łączy poprawki we wspólnym kodzie. Opublikowany APK i działający backend wymagają osobnego builda oraz wdrożenia.
