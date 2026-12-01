@@ -1086,10 +1086,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           (ukrainian
               ? ukraine?.freshAt(now, widget.ukraineOnline) == true
               : poland != null &&
-                    poland.sources.containsKey('IMGW_METEO') &&
-                    poland.sources.values.every(
-                      (health) => neptunWarningSourceIsFresh(health, now),
-                    )),
+                    neptunPolishWarningSourcesAreFresh(poland, now)),
       active: active.length,
     );
   }
@@ -2011,8 +2008,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       Text('Do: ${stamp(event.data['validTo'])}'),
       const SizedBox(height: 8),
       Text(event.description),
-      if (event.sources.any((source) => source['id'] == 'IMGW_METEO'))
-        const Text('Źródło danych: IMGW-PIB. Dane zostały przetworzone.'),
       if (instructions.isNotEmpty) ...[
         const SizedBox(height: 8),
         Text('Zalecenia źródła', style: Theme.of(context).textTheme.titleSmall),

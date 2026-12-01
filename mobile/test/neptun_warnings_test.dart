@@ -22,11 +22,19 @@ void main() {
   };
   const boundaries = {'06': geometry, '0601': geometry, '0602': geometry};
   const source = {
+    'id': 'RCB',
+    'tier': 1,
+    'name': 'RCB',
+    'url': 'https://www.gov.pl/web/rcb',
+  };
+
+  const meteo = {
     'id': 'IMGW_METEO',
     'tier': 1,
     'name': 'IMGW',
     'url': 'https://danepubliczne.imgw.pl/',
   };
+  final hydro = {...meteo, 'id': 'IMGW_HYDRO'};
 
   Map<String, dynamic> event(String id) => {
     'id': id,
@@ -58,6 +66,7 @@ void main() {
           'maxAgeSeconds': 300,
           'lastSuccess': now.toIso8601String(),
         },
+        {...meteo, 'state': 'UNAVAILABLE'},
       ],
     }),
   );
@@ -73,7 +82,16 @@ void main() {
           event('first'),
           {...event('critical'), 'severity': 'CRITICAL'},
           {...event('unmapped'), 'locationText': 'TERYT: 0699'},
-          {...event('hydrological'), 'locationText': 'Zlewnia rzeki'},
+          {...event('unmapped-scope'), 'locationText': 'Obszar bez kodu TERYT'},
+          {
+            ...event('imgw-meteo'),
+            'sources': [meteo],
+          },
+          {
+            ...event('imgw-hydro'),
+            'sources': [hydro],
+            'locationText': 'TERYT: 0602',
+          },
           {...event('exercise'), 'messageContext': 'EXERCISE'},
           {...event('expired'), 'validTo': now.toIso8601String()},
           {
@@ -94,6 +112,17 @@ void main() {
       );
     },
   );
+
+  test('Polish warning freshness ignores IMGW health', () {
+    expect(neptunPolishWarningSourcesAreFresh(pl([]), now), isTrue);
+    expect(
+      neptunPolishWarningSourcesAreFresh(
+        const PolishWarningMapData([], {'IMGW_METEO': meteo}),
+        now,
+      ),
+      isFalse,
+    );
+  });
 
   test('source expiry grays a still-valid Polish warning', () {
     final warnings = NeptunWarnings(
