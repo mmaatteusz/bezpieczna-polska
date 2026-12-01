@@ -16,7 +16,13 @@ class PolishWarningMapData {
   final List<SafetyEvent> events;
   final Map<String, Map> sources;
 
-  const PolishWarningMapData(this.events, this.sources);
+  final bool includesRsoNotices;
+
+  const PolishWarningMapData(
+    this.events,
+    this.sources, {
+    this.includesRsoNotices = false,
+  });
 
   factory PolishWarningMapData.parse(String text, {bool overview = false}) {
     final data = jsonDecode(text);
@@ -39,6 +45,7 @@ class PolishWarningMapData {
     return PolishWarningMapData(
       (data['events'] as List).map(SafetyEvent.parse).toList(),
       sources,
+      includesRsoNotices: overview && data['includesRsoNotices'] == true,
     );
   }
 }

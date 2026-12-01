@@ -40,6 +40,44 @@ SafetyEvent eventFixture({
 void main() {
   final now = DateTime.utc(2026, 9, 26, 10);
 
+  test('a valid RSO notice missing from the overview gets a red marker', () {
+    SafetyEvent notice(String id, DateTime validTo) =>
+        eventFixture(
+            id: id,
+            regions: ['04'],
+            sourceId: 'RSO',
+            title: 'Komunikat drogowy',
+            validTo: validTo,
+          )
+          ..data.addAll({
+            'description': 'Utrudnienie na drodze krajowej.',
+            'messageContext': 'UNKNOWN',
+            'verification': 'UNVERIFIED',
+          });
+    final active = notice('rso-current', now.add(const Duration(hours: 1)));
+    final expired = notice('rso-expired', now);
+    final exercise = notice('rso-exercise', now.add(const Duration(hours: 1)))
+      ..data['description'] = 'Test syren w powiecie.';
+    final imgw = eventFixture(
+      id: 'imgw-current',
+      regions: ['04'],
+      sourceId: 'IMGW_METEO',
+    );
+
+    final merged = mergeMapRsoNotices(
+      [imgw],
+      [active, active, expired, exercise],
+      now,
+    );
+
+    expect(merged.map((event) => event.id), ['imgw-current', 'rso-current']);
+    expect(merged.last.data['verification'], 'UNVERIFIED');
+    expect(
+      mapEventFeatures(merged.last, now).single['properties']['mapCategory'],
+      'ALERT',
+    );
+  });
+
   test('regional RCB alert without coordinates gets overview markers', () {
     final event = eventFixture(
       id: 'RCB-regional',

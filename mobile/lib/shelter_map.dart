@@ -215,9 +215,30 @@ class _ShelterMapState extends State<ShelterMap> {
         .toList();
   }
 
+  bool usableRsoSnapshot(Snapshot snapshot, PolishWarningMapData overview) {
+    final rsoUpdated = DateTime.tryParse(
+      '${overview.sources['RSO']?['lastSuccess'] ?? ''}',
+    );
+    return rsoUpdated != null &&
+        !DateTime.parse(
+          snapshot.data['serverTime'] as String,
+        ).isBefore(rsoUpdated);
+  }
+
   List<SafetyEvent> get contextEvents {
-    if (nationalWarningsOnline && nationalWarnings != null) {
-      return nationalWarnings!.events;
+    final overview = nationalWarnings;
+    if (nationalWarningsOnline && overview != null) {
+      final snapshot = currentNationalSnapshot;
+      if (!overview.includesRsoNotices &&
+          snapshot != null &&
+          usableRsoSnapshot(snapshot, overview)) {
+        return mergeMapRsoNotices(
+          overview.events,
+          snapshot.events,
+          DateTime.now(),
+        );
+      }
+      return overview.events;
     }
     final base =
         currentNationalSnapshot?.alertEvents ??
@@ -293,7 +314,11 @@ class _ShelterMapState extends State<ShelterMap> {
               !last.isAfter(now.add(const Duration(seconds: 30))) &&
               now.difference(last).inMilliseconds < maxAge * 1000;
         });
-    if (!current) return 'Aktualność danych niepotwierdzona';
+    if (!current) {
+      return hasMarkers
+          ? 'Widoczne w kadrze · aktualność części danych niepotwierdzona'
+          : 'Brak znaczników w kadrze · dane niepełne';
+    }
     return hasMarkers ? 'Widoczne w kadrze' : 'Brak znaczników w kadrze';
   }
 
@@ -1139,6 +1164,21 @@ class _ShelterMapState extends State<ShelterMap> {
         nationalWarnings = data;
         nationalWarningsOnline = true;
         nationalEventsError = null;
+        final snapshot = currentNationalSnapshot;
+        if (!data.includesRsoNotices &&
+            data.sources['RSO']?['lastSuccess'] != null &&
+            (snapshot == null || !usableRsoSnapshot(snapshot, data))) {
+          setState(() {});
+          unawaited(syncContextLayers());
+          try {
+            final refreshed = await repository.refresh('PL');
+            if (mounted && generation == repository.dataGeneration) {
+              nationalSnapshot = freshlyFetchedNationalSnapshot = refreshed;
+            }
+          } catch (_) {
+            // The overview remains usable even if RSO cannot be supplemented.
+          }
+        }
         return;
       } catch (_) {
         if (!mounted || generation != repository.dataGeneration) return;

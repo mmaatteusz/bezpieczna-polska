@@ -114,6 +114,23 @@ bool mapEventIsLive(SafetyEvent event, DateTime now) {
       (validTo == null || validTo.isAfter(now));
 }
 
+List<SafetyEvent> mergeMapRsoNotices(
+  List<SafetyEvent> overview,
+  Iterable<SafetyEvent> snapshotEvents,
+  DateTime now,
+) {
+  final ids = overview.map((event) => event.id).toSet();
+  return [
+    ...overview,
+    for (final event in snapshotEvents)
+      if (event.data['messageContext'] == 'UNKNOWN' &&
+          event.sources.any((source) => source['id'] == 'RSO') &&
+          mapEventIsLive(event, now) &&
+          ids.add(event.id))
+        event,
+  ];
+}
+
 final _hydrologicalDroughtTitle = RegExp(
   r'\bsusza\s+hydrologiczna\b',
   caseSensitive: false,
