@@ -32,7 +32,7 @@ android {
         applicationId = when (bpEnv) {
             "production" -> "pl.bezpiecznapolska"
             "preview" -> "pl.bezpiecznapolska.preview"
-            else -> "pl.bezpiecznapolska.neptundemo"
+            else -> "pl.bezpiecznapolska.dev"
         }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.

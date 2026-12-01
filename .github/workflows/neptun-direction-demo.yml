@@ -23,18 +23,22 @@ jobs:
           channel: stable
           cache: true
       - name: Build offline demo
-        working-directory: mobile
         run: |
-          flutter pub get
-          flutter analyze --no-pub lib/neptun_demo_main.dart
-          flutter build apk --debug --split-per-abi --target-platform android-arm64 --target lib/neptun_demo_main.dart
+          flutter create --platforms android --org pl.bezpiecznapolska --project-name neptundemo demo-build
+          cp mobile/lib/neptun_demo_main.dart demo-build/lib/main.dart
+          cd demo-build
+          sed -i '/ndkVersion = flutter.ndkVersion/d' android/app/build.gradle.kts
+          sed -i 's/android:label="neptundemo"/android:label="NEPTUN Demo"/' android/app/src/main/AndroidManifest.xml
+          flutter analyze --no-pub lib/main.dart
+          flutter build apk --no-pub --debug --split-per-abi --target-platform android-arm64
       - name: Verify and package demo
         run: |
           mkdir -p output
-          cp mobile/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk output/Neptun_Demo_Kierunek_arm64.apk
+          cp demo-build/build/app/outputs/flutter-apk/app-arm64-v8a-debug.apk output/Neptun_Demo_Kierunek_arm64.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose output/*.apk | tee output/signature-check.txt
           "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging output/*.apk > output/package-info.txt
           grep -F "name='pl.bezpiecznapolska.neptundemo'" output/package-info.txt
+          grep -F "application-label:'NEPTUN Demo'" output/package-info.txt
           grep -F "native-code: 'arm64-v8a'" output/package-info.txt
           (cd output && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v7
