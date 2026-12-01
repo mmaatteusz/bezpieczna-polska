@@ -12,6 +12,7 @@ import 'map_render_queue.dart';
 import 'model.dart';
 import 'neptun_aviation.dart';
 import 'neptun_history_replay.dart';
+import 'neptun_live_flights.dart';
 import 'neptun_markers.dart';
 import 'neptun_passenger_board.dart';
 import 'neptun_warnings.dart';
@@ -692,6 +693,7 @@ class _NeptunScreenState extends State<NeptunScreen> {
                 polandOnline: polandOnline,
                 ukraineOnline: ukraineOnline,
                 showWarnings: showWarnings,
+                fetchLiveFlights: widget.repository.refreshNeptunLiveFlights,
                 openSource: widget.openSource,
               ),
             ],
@@ -747,6 +749,7 @@ class NeptunMap extends StatefulWidget {
   final bool polandOnline, ukraineOnline, showWarnings;
   final bool animateLive;
   final http.Client? client;
+  final Future<NeptunLiveFlights> Function()? fetchLiveFlights;
   final void Function(String)? openSource;
 
   const NeptunMap({
@@ -759,6 +762,7 @@ class NeptunMap extends StatefulWidget {
     this.polandOnline = false,
     this.ukraineOnline = false,
     this.showWarnings = true,
+    this.fetchLiveFlights,
     this.openSource,
   });
 
@@ -804,6 +808,11 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   int _historyReplayRevision = 0;
   Timer? _historyPlayback;
   bool _historyReplayFailed = false;
+  NeptunLiveFlights? _liveFlights;
+  bool _liveFlightsVisible = false;
+  bool _liveFlightsLayerReady = false;
+  int _liveFlightsGeneration = 0;
+  Timer? _liveFlightsTimer;
 
   @override
   void initState() {
@@ -825,13 +834,23 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) => _updatePulse();
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _updatePulse();
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_refreshLiveFlights());
+    } else if (_liveFlightsVisible) {
+      _stopLiveFlightsRefresh();
+      setState(() => _liveFlights = null);
+      unawaited(_clearLiveFlightMarkers());
+    }
+  }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _pulseTimer?.cancel();
     _boardTimer?.cancel();
+    _stopLiveFlightsRefresh();
     _pulseClock.stop();
     ready = false;
     controller?.removeListener(_updatePulse);
@@ -1261,6 +1280,145 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     _ => 'nieokreślona',
   };
 
+  void _stopLiveFlightsRefresh() {
+    _liveFlightsTimer?.cancel();
+    _liveFlightsGeneration++;
+  }
+
+  void _toggleLiveFlights(bool enabled) {
+    _stopLiveFlightsRefresh();
+    setState(() {
+      _liveFlightsVisible = enabled;
+      _liveFlights = null;
+    });
+    if (enabled) {
+      unawaited(_focusLiveFlightsRegion());
+      unawaited(_refreshLiveFlights());
+    } else {
+      unawaited(_clearLiveFlightMarkers());
+    }
+  }
+
+  Future<void> _focusLiveFlightsRegion() async {
+    try {
+      await controller?.animateCamera(
+        CameraUpdate.newLatLngBounds(
+          LatLngBounds(
+            southwest: const LatLng(43.5, 14),
+            northeast: const LatLng(56, 42),
+          ),
+          left: 12,
+          right: 12,
+          top: 12,
+          bottom: 12,
+        ),
+      );
+    } catch (_) {
+      // The style may reload before the camera update reaches the map.
+    }
+  }
+
+  Future<void> _clearLiveFlightMarkers() async {
+    if (!_liveFlightsLayerReady) return;
+    try {
+      await controller?.setGeoJsonSource(
+        neptunLiveFlightsSource,
+        neptunEmptyFeatures,
+      );
+    } catch (_) {
+      // A reloaded style starts with an empty source.
+    }
+  }
+
+  Future<void> _refreshLiveFlights() async {
+    final c = controller, fetch = widget.fetchLiveFlights;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (!mounted ||
+        !_liveFlightsVisible ||
+        !_liveFlightsLayerReady ||
+        c == null ||
+        fetch == null ||
+        (lifecycle != null && lifecycle != AppLifecycleState.resumed)) {
+      return;
+    }
+    _stopLiveFlightsRefresh();
+    final generation = _liveFlightsGeneration;
+    bool current() =>
+        mounted && controller == c && generation == _liveFlightsGeneration;
+
+    const unavailable = NeptunLiveFlights(NeptunLiveFlightsState.unavailable);
+    NeptunLiveFlights result;
+    try {
+      result = await fetch();
+    } catch (_) {
+      result = unavailable;
+    }
+    if (!current()) return;
+    try {
+      await c.setGeoJsonSource(neptunLiveFlightsSource, result.map);
+    } catch (_) {
+      result = unavailable;
+      if (current()) await _clearLiveFlightMarkers();
+    }
+    if (!current()) return;
+    setState(() => _liveFlights = result);
+    if (result.state != NeptunLiveFlightsState.notConfigured) {
+      _liveFlightsTimer = Timer(
+        const Duration(minutes: 1),
+        () => unawaited(_refreshLiveFlights()),
+      );
+    }
+  }
+
+  String get _liveFlightsStatus => switch (_liveFlights) {
+    null => 'Pobieranie pozycji lotów pasażerskich…',
+    NeptunLiveFlights(state: NeptunLiveFlightsState.notConfigured) =>
+      'Źródło Flightradar24 nie jest podłączone w tej wersji.',
+    NeptunLiveFlights(state: NeptunLiveFlightsState.unavailable) =>
+      'Pozycje lotów chwilowo niedostępne.',
+    final NeptunLiveFlights data =>
+      '${data.flights.isEmpty ? 'Brak bieżących pozycji w tym obszarze.' : 'Bieżące pozycje lotów: ${data.flights.length}'}'
+          '\nOdczyt: ${stamp(data.checkedAt?.toIso8601String())} • odświeżanie co minutę'
+          '${data.limitReached ? '\nLimit odczytu • mapa może pokazywać część lotów.' : ''}',
+  };
+
+  Future<bool> _showLiveFlightDetails(
+    MapLibreMapController c,
+    Point<double> point,
+  ) async {
+    if (_liveFlights?.flights.isNotEmpty != true) return false;
+    final hits = await c.queryRenderedFeatures(point, [
+      neptunLiveFlightsLayer,
+    ], null);
+    if (!mounted || controller != c || hits.isEmpty) return false;
+    final id = hits.first['properties']?['flightId'];
+    final flight = _liveFlights?.flights[id];
+    if (flight == null) return false;
+    final country = neptunFlightCountries[flight.country];
+    final route = '${flight.from ?? '—'} → ${flight.to ?? '—'}';
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+          child: ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.flight),
+            title: Text('${flight.number} · $route'),
+            subtitle: Text(
+              'Lot pasażerski • $country\n'
+              '${flight.altitudeFt} ft • ${(flight.speedKt * 1.852).round()} km/h\n'
+              'Pozycja: ${stamp(flight.observedAt.toIso8601String())}\n'
+              'Źródło: Flightradar24',
+            ),
+          ),
+        ),
+      ),
+    );
+    return true;
+  }
+
   Future<void> _toggleAviation(NeptunAviationLayer layer, bool visible) async {
     final c = controller;
     final aviation = _aviation;
@@ -1506,7 +1664,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         }
       }
       if (candidates.isEmpty) {
-        if (!await openWarningsAt(c, point)) {
+        if (await _showLiveFlightDetails(c, point)) return;
+        if (mounted && controller == c && !await openWarningsAt(c, point)) {
           await _showAviationDetails(c, point);
         }
         return;
@@ -1889,6 +2048,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     if (c == null) return;
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
     ready = false;
+    _liveFlightsLayerReady = false;
+    _stopLiveFlightsRefresh();
     _pulseVisible = false;
     _updatePulse();
     _liveLayerSignature = null;
@@ -1924,6 +2085,24 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       }
     }
     if (!mounted || controller != c) return;
+    if (widget.fetchLiveFlights != null) {
+      try {
+        await addNeptunLiveFlightsLayer(c);
+        if (!mounted || controller != c) return;
+        setState(() {
+          _liveFlightsLayerReady = true;
+          _liveFlights = null;
+        });
+        unawaited(_refreshLiveFlights());
+      } catch (_) {
+        if (!mounted || controller != c) return;
+        setState(() {
+          _liveFlights = const NeptunLiveFlights(
+            NeptunLiveFlightsState.unavailable,
+          );
+        });
+      }
+    }
     try {
       await c.addSource(
         'neptun-history',
@@ -2028,6 +2207,15 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
                   ? null
                   : (visible) => unawaited(_toggleAviation(layer, visible)),
             ),
+          if (widget.fetchLiveFlights != null)
+            FilterChip(
+              avatar: const Icon(Icons.flight, size: 16),
+              label: const Text('Loty na żywo'),
+              selected: _liveFlightsVisible,
+              showCheckmark: false,
+              visualDensity: VisualDensity.compact,
+              onSelected: _liveFlightsLayerReady ? _toggleLiveFlights : null,
+            ),
         ],
       ),
       const SizedBox(height: 6),
@@ -2095,6 +2283,20 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       if (widget.showWarnings && warningError != null) Text(warningError!),
       if (widget.showWarnings && warningSyncFailed)
         const Text('Nie udało się odświeżyć warstwy oficjalnych ostrzeżeń.'),
+      if (_liveFlightsVisible)
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          leading: const Icon(Icons.flight, color: Color(0xffd4fa86)),
+          title: const Text('Loty pasażerskie · Flightradar24'),
+          subtitle: Text(_liveFlightsStatus),
+          trailing: widget.openSource == null
+              ? null
+              : IconButton(
+                  tooltip: 'Otwórz mapę Flightradar24',
+                  onPressed: () => widget.openSource!(neptunLiveFlightsUrl),
+                  icon: const Icon(Icons.open_in_new),
+                ),
+        ),
       if (_aviationUnavailable) const Text('Warstwy lotnicze są niedostępne.'),
       if (_aviation != null &&
           _visibleAviation.contains(NeptunAviationLayer.airspace))
@@ -2125,7 +2327,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         ),
       ExpansionTile(
         title: const Text('Legenda mapy'),
-        subtitle: const Text('Pozycje przybliżone'),
+        subtitle: const Text('Pozycje zagrożeń są przybliżone'),
         tilePadding: const EdgeInsets.symmetric(horizontal: 4),
         childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
         expandedCrossAxisAlignment: CrossAxisAlignment.start,
@@ -2148,6 +2350,13 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           const Text(
             'Puls oznacza bieżący wpis. Fioletowa linia oznacza ślad historyczny.',
           ),
+          if (_liveFlightsVisible)
+            const Padding(
+              padding: EdgeInsets.only(top: 8),
+              child: Text(
+                'Jasnozielone samoloty to bieżące loty pasażerskie w Polsce, na Słowacji, na Węgrzech, w Rumunii, Mołdawii, Białorusi i zachodniej części Rosji.',
+              ),
+            ),
           const SizedBox(height: 8),
           const Text(
             'Kolor tła oznacza państwo. Większe turkusowe koło oznacza więcej lotów w danym miesiącu.',
