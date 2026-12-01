@@ -17,7 +17,7 @@ Bezpieczna Polska zbiera komunikaty z oficjalnych źródeł, pokazuje ich zasię
 
 ## Stan projektu i pobieranie
 
-Aktualny kod rozwojowy: **0.1.0-beta.6** (`build 83`).
+Aktualny kod rozwojowy: **1.0.0** (`build 84`).
 
 **Android jest priorytetem.** Publikacja w Google Play pozostaje w przygotowaniu. Kod i konfiguracja iOS znajdują się w repozytorium, lecz iOS nie jest obecnie celem wydania.
 
@@ -32,7 +32,7 @@ APK pobieraj z [GitHub Releases](https://github.com/mmaatteusz/bezpieczna-polska
 
 Workflow `Auto bump prerelease on main` synchronizuje wersję backendu, klienta i dokumentacji oraz uruchamia build testowego APK. Samo podbicie wersji nie oznacza publikacji w sklepie ani wdrożenia backendu. Więcej: [kanały Android, podpisy i wydania](docs/PRODUCTION_RUNBOOK.md).
 
-Wydanie przygotowywane do publikacji: **0.1.0-beta.3** — poprawka widoczności schronień na mapie, APK preview oraz podpisany AAB do testów Google Play, jeśli kontrola konfiguracji produkcyjnej i build zakończą się pomyślnie. Zmiany i ograniczenia: [release notes](docs/releases/0.1.0-beta.3.md). Dostępne wydanie: [beta.2](https://github.com/mmaatteusz/bezpieczna-polska/releases/tag/v0.1.0-beta.2); backend Oracle beta.2 zawiera już poprawki powiadomień. Wcześniejsze beta.1 nie zostało opublikowane.
+**Pierwsze stabilne wydanie** ma numer 1.0.0. [Informacje o wydaniu](docs/releases/1.0.0.md) opisują pakiet produkcyjny. Gotowe pliki APK i AAB będą dostępne w GitHub Releases po weryfikacji podpisu i wdrożenia Oracle.
 
 Workflow [Publish Android beta](.github/workflows/beta-release.yml) dla commita oznaczonego `[release-beta]` czeka na pełną regresję i kontrolę infrastruktury, wdraża jego dokładny SHA na Oracle, a następnie publikuje prerelease z przetestowanym APK ARM64 i sumą SHA-256. APK zawiera konfigurację Firebase. Backend przed wysyłką ponownie sprawdza preferencje urządzenia; zakończenie alarmu UkraineAlarm wywnioskowane tylko ze zniknięcia z feedu nie powoduje push (pozostaje w historii).
 

@@ -44,8 +44,12 @@ export async function buildApp(store:Store,adminToken?:string,push?:PushService,
   const now=new Date(), ms=now.getTime();
   return store.db.transaction(async db=>{
    const reader=new Store(db);
+   // RSO does not expose a verified ACTUAL flag. Dated notices can appear on
+   // the Polish map while the official area overlay keeps its stricter rules.
    const active=(await reader.events({activeOnly:true})).filter(e=>
-    !isUa(e)&&!e.securityLevel&&!e.isDemo&&e.messageContext==='ACTUAL'&&
+    !isUa(e)&&!e.securityLevel&&!e.isDemo&&
+    (e.messageContext==='ACTUAL'||(mode==='overview'&&e.messageContext==='UNKNOWN'&&
+     e.validTo&&e.sources.some(source=>source.id==='RSO')))&&
     e.verification!=='REFUTED'&&(!e.validFrom||Date.parse(e.validFrom)<=ms)&&
     (!e.validTo||Date.parse(e.validTo)>ms)
    );
@@ -58,7 +62,7 @@ export async function buildApp(store:Store,adminToken?:string,push?:PushService,
    const sources=publicSourceHealth(await reader.health(),now).filter(s=>s.enabled&&(
     ids.has(s.id)||(mode==='overview'&&s.id!=='UA'&&(s.sourceClass==='STATUS'||s.id==='IMGW_HYDRO'))
    ));
-   return {schemaVersion:1,regionId:'PL',...(mode==='overview'?{mode}:{}),events:warnings,sources};
+   return {schemaVersion:1,regionId:'PL',...(mode==='overview'?{mode,includesRsoNotices:true}:{}),events:warnings,sources};
   });
  });
  app.get('/v1/layers/neptun.geojson',async()=>{const s=await neptunSnapshot(store);return {type:'FeatureCollection',features:[...s.live.map.features,...s.map.features],metadata:{mode:s.mode,liveState:s.live.state,coverage:s.coverage,safetyDelayHours:s.safetyDelayHours,minimumPublishedPrecisionKm:s.minimumPublishedPrecisionKm,sourceHealth:s.sourceHealth,attribution:s.live.attribution}};});

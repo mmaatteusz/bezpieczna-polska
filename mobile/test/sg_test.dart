@@ -89,7 +89,9 @@ void main() {
       await tester.tap(find.text('Alerty').last);
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Wszystkie').first);
+      await tester.tap(find.text('Filtry i wyszukiwanie'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Wszystkie'));
       await tester.pumpAndSettle();
       final alertsScroll = find
           .descendant(
@@ -107,13 +109,11 @@ void main() {
         findsOneWidget,
       );
       await tester.scrollUntilVisible(
-        find.byType(DropdownButton<String>),
+        find.widgetWithText(FilterChip, 'Granica'),
         -250,
         scrollable: alertsScroll,
       );
-      await tester.tap(find.byType(DropdownButton<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Granica'));
+      await tester.tap(find.widgetWithText(FilterChip, 'Granica'));
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.text('Utrudnienia na przejściu granicznym w Hrebennem'),

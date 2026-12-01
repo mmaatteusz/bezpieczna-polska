@@ -17,13 +17,14 @@ if (match[1] !== version) {
 
 const mobileTarget = new URL('../mobile/lib/app_version.dart', import.meta.url);
 const buildNumber = match[2];
+const inlineAppVersion = `const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '${version}');`;
+const appVersionDeclaration = inlineAppVersion.length <= 80
+  ? `${inlineAppVersion}\n`
+  : `const appVersion = String.fromEnvironment(\n  'APP_VERSION',\n  defaultValue: '${version}',\n);\n`;
 const generatedMobile =
   `// Generated from backend/package.json + mobile/pubspec.yaml by scripts/sync-mobile-version.mjs.\n` +
   `// Run node scripts/sync-mobile-version.mjs after changing both release versions.\n` +
-  `const appVersion = String.fromEnvironment(\n` +
-  `  'APP_VERSION',\n` +
-  `  defaultValue: '${version}',\n` +
-  `);\n` +
+  appVersionDeclaration +
   `const appBuildNumber = String.fromEnvironment(\n` +
   `  'APP_BUILD_NUMBER',\n` +
   `  defaultValue: '${buildNumber}',\n` +

@@ -11,11 +11,13 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 
 import 'map_interaction.dart';
 import 'map_layers.dart';
+import 'official_map_warnings.dart';
 import 'map_render_queue.dart';
 import 'model.dart';
 import 'neptun_warnings.dart';
 import 'shelters.dart';
 import 'shelter_markers.dart';
+import 'ui/safety_event_card.dart';
 
 class _MapLegend extends StatelessWidget {
   final bool showAlerts;
@@ -107,6 +109,8 @@ class ShelterMap extends StatefulWidget {
   final DataRepository repository;
   final String region;
   final bool ukraine;
+  final bool active;
+  final Snapshot? snapshot;
   final Map<String, dynamic>? radiation;
   final bool radiationOnline;
   final Snapshot? regionalSnapshot;
@@ -117,6 +121,8 @@ class ShelterMap extends StatefulWidget {
   final void Function(String) openLink;
   const ShelterMap({
     super.key,
+    this.active = true,
+    this.snapshot,
     this.radiation,
     this.radiationOnline = false,
     this.regionalSnapshot,
@@ -141,10 +147,12 @@ class _ShelterMapState extends State<ShelterMap> {
   bool showShelters = true;
   bool showGpsInterference = false, gpsInterferenceLoading = false;
   bool legendAlertsVisible = false, legendImgwVisible = false;
+  bool hasWarningMarkers = false;
   bool legendSheltersVisible = false, legendWatchedVisible = false;
   bool legendRadiationVisible = false;
   bool ready = false, loading = false, online = false, fallbackStyle = false;
-  bool overviewMode = false, nationalEventsLoading = false;
+  bool nationalEventsLoading = false;
+  String? nationalEventsError;
   bool radiationRefreshRunning = false, radiationOverrideOnline = false;
   int ticket = 0, gpsInterferenceTicket = 0;
   final shelterRenderQueue = MapRenderQueue();
@@ -155,8 +163,9 @@ class _ShelterMapState extends State<ShelterMap> {
   MapViewport? viewport;
   GpsInterferenceViewport? gpsInterference;
   MapRequest? renderedRequest;
+  Snapshot? nationalSnapshot, freshlyFetchedNationalSnapshot;
+  List<OfficialWarningFeed> directFeeds = const [];
   PolishWarningMapData? nationalWarnings;
-  Snapshot? savedNationalSnapshot;
   bool nationalWarningsOnline = false;
   DateTime? nationalEventsUpdatedAt, radiationLastFetch;
   Map<String, dynamic>? radiationOverride;
@@ -180,55 +189,119 @@ class _ShelterMapState extends State<ShelterMap> {
     }
   }
 
-  List<SafetyEvent> get contextEvents => overviewMode
-      ? nationalWarnings?.events ??
-            (widget.region == 'PL'
-                ? widget.events
-                : savedNationalSnapshot?.alertEvents) ??
-            widget.events
-      : widget.events;
+  Snapshot? get currentNationalSnapshot {
+    final local = widget.snapshot;
+    final national = nationalSnapshot;
+    if (local == null || local.region != 'PL') return national;
+    if (national == null ||
+        DateTime.parse(
+          local.data['serverTime'] as String,
+        ).isAfter(DateTime.parse(national.data['serverTime'] as String))) {
+      return local;
+    }
+    return national;
+  }
+
+  List<OfficialWarningFeed> get newerDirectFeeds {
+    final snapshot = currentNationalSnapshot;
+    if (nationalWarningsOnline) return const [];
+    if (snapshot == null) return directFeeds;
+    if (nationalEventsError == null && snapshot.freshAt(DateTime.now())) {
+      return const [];
+    }
+    final snapshotTime = DateTime.parse(snapshot.data['serverTime'] as String);
+    return directFeeds
+        .where((feed) => feed.checkedAt.isAfter(snapshotTime))
+        .toList();
+  }
+
+  bool usableRsoSnapshot(Snapshot snapshot, PolishWarningMapData overview) {
+    final rsoUpdated = DateTime.tryParse(
+      '${overview.sources['RSO']?['lastSuccess'] ?? ''}',
+    );
+    return rsoUpdated != null &&
+        !DateTime.parse(
+          snapshot.data['serverTime'] as String,
+        ).isBefore(rsoUpdated);
+  }
+
+  List<SafetyEvent> get contextEvents {
+    final overview = nationalWarnings;
+    if (nationalWarningsOnline && overview != null) {
+      final snapshot = currentNationalSnapshot;
+      if (!overview.includesRsoNotices &&
+          snapshot != null &&
+          usableRsoSnapshot(snapshot, overview)) {
+        return mergeMapRsoNotices(
+          overview.events,
+          snapshot.events,
+          DateTime.now(),
+        );
+      }
+      return overview.events;
+    }
+    final base =
+        currentNationalSnapshot?.alertEvents ??
+        nationalWarnings?.events ??
+        widget.events;
+    final feeds = newerDirectFeeds;
+    if (feeds.isEmpty) return base;
+    final replaced = feeds.map((feed) => feed.source).toSet();
+    final events = <String, SafetyEvent>{};
+    for (final event in base) {
+      final reports = event.reports;
+      if (reports.every(
+        (r) => r.sources.every((s) => !replaced.contains(s['id'])),
+      )) {
+        events[event.id] = event;
+      } else {
+        for (final report in reports) {
+          if (report.sources.any((s) => !replaced.contains(s['id']))) {
+            events[report.id] = report;
+          }
+        }
+      }
+    }
+    for (final feed in feeds) {
+      for (final event in feed.events) {
+        events[event.id] = event;
+      }
+    }
+    return events.values.toList();
+  }
 
   String warningLayerStatus({required bool imgw, required bool hasMarkers}) {
-    final national = overviewMode;
-    final regional = widget.regionalSnapshot;
-    final hasData = national
-        ? nationalWarnings != null ||
-              savedNationalSnapshot != null ||
-              regional != null
-        : regional != null;
-    if (!hasData && nationalEventsLoading) return 'Pobieranie danych…';
-    if (!hasData) return 'Dane niedostępne';
-    final useNationalFeed = national && nationalWarnings != null;
-    final nationalFallback =
-        national && !useNationalFeed && widget.region != 'PL';
-    final responseCurrent = useNationalFeed
-        ? nationalWarningsOnline
-        : !nationalFallback &&
-              widget.regionalOnline &&
-              regional?.freshAt(DateTime.now()) == true;
-    if (!responseCurrent) {
-      if (nationalFallback && savedNationalSnapshot == null) {
-        return 'Dane krajowe niedostępne • widok regionalny';
-      }
+    final snapshot = currentNationalSnapshot;
+    final hasLiveFeed = nationalWarningsOnline && nationalWarnings != null;
+    if (!hasLiveFeed &&
+        snapshot == null &&
+        nationalWarnings == null &&
+        newerDirectFeeds.isEmpty) {
+      if (nationalEventsLoading) return 'Pobieranie danych…';
+      return widget.regionalSnapshot == null
+          ? 'Dane niedostępne'
+          : 'Dane krajowe niedostępne · widok regionalny';
+    }
+    final now = DateTime.now();
+    final liveSnapshot =
+        snapshot != null &&
+        (identical(snapshot, freshlyFetchedNationalSnapshot) ||
+            identical(snapshot, widget.regionalSnapshot) &&
+                widget.regionalOnline) &&
+        snapshot.freshAt(now);
+    if (!hasLiveFeed && !liveSnapshot) {
+      if (newerDirectFeeds.isNotEmpty) return 'Częściowe dane źródeł';
       return 'Ostatni zapis';
     }
-    final sources = useNationalFeed
+    final sources = hasLiveFeed
         ? nationalWarnings!.sources.values
-        : (regional!.data['sources'] as List).whereType<Map>();
+        : (snapshot!.data['sources'] as List).whereType<Map>();
     final matching = sources.where((source) {
       if (source['enabled'] == false) return false;
-      final scope = source['regionId'];
-      if (!national &&
-          widget.region != 'PL' &&
-          scope != null &&
-          scope != widget.region) {
-        return false;
-      }
       final id = source['id'];
       final isImgw = id == 'IMGW_METEO' || id == 'IMGW_HYDRO';
       return imgw ? isImgw : !isImgw && source['sourceClass'] == 'STATUS';
     });
-    final now = DateTime.now();
     final current =
         matching.isNotEmpty &&
         matching.every((source) {
@@ -241,7 +314,11 @@ class _ShelterMapState extends State<ShelterMap> {
               !last.isAfter(now.add(const Duration(seconds: 30))) &&
               now.difference(last).inMilliseconds < maxAge * 1000;
         });
-    if (!current) return 'Aktualność danych niepotwierdzona';
+    if (!current) {
+      return hasMarkers
+          ? 'Widoczne w kadrze · aktualność części danych niepotwierdzona'
+          : 'Brak znaczników w kadrze · dane niepełne';
+    }
     return hasMarkers ? 'Widoczne w kadrze' : 'Brak znaczników w kadrze';
   }
 
@@ -523,6 +600,7 @@ class _ShelterMapState extends State<ShelterMap> {
     if (!mounted) return;
     if (legendAlertsVisible == nextAlerts &&
         legendImgwVisible == nextImgw &&
+        hasWarningMarkers == eventFeatures.isNotEmpty &&
         legendSheltersVisible == nextShelters &&
         legendWatchedVisible == watchedVisible &&
         legendRadiationVisible == nextRadiation) {
@@ -533,6 +611,7 @@ class _ShelterMapState extends State<ShelterMap> {
       visibleLegendBbox = nextBbox;
       legendAlertsVisible = nextAlerts;
       legendImgwVisible = nextImgw;
+      hasWarningMarkers = eventFeatures.isNotEmpty;
       legendSheltersVisible = nextShelters;
       legendWatchedVisible = watchedVisible;
       legendRadiationVisible = nextRadiation;
@@ -560,25 +639,38 @@ class _ShelterMapState extends State<ShelterMap> {
   @override
   void initState() {
     super.initState();
+    nationalSnapshot = widget.repository.cached('PL');
+    directFeeds = widget.repository.officialMapWarnings.cached();
+    widget.repository.officialMapWarnings.addListener(updateDirectWarnings);
     nationalWarnings = widget.repository.cachedPolishWarningMap(overview: true);
-    savedNationalSnapshot = widget.repository.cached('PL');
     clock = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (!mounted) return;
+      if (!mounted || !widget.active) return;
       setState(() {});
       if (showRadiation) {
         unawaited(refreshRadiationSnapshot());
       }
-      if (overviewMode) {
-        unawaited(refresh());
-      } else {
-        unawaited(syncContextLayers());
-      }
+      unawaited(syncContextLayers());
+      unawaited(refreshNationalEvents());
     });
+  }
+
+  void updateDirectWarnings() {
+    setState(
+      () => directFeeds = widget.repository.officialMapWarnings.cached(),
+    );
+    if (widget.active) unawaited(syncContextLayers());
   }
 
   @override
   void didUpdateWidget(covariant ShelterMap oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.repository != widget.repository) {
+      oldWidget.repository.officialMapWarnings.removeListener(
+        updateDirectWarnings,
+      );
+      widget.repository.officialMapWarnings.addListener(updateDirectWarnings);
+      directFeeds = widget.repository.officialMapWarnings.cached();
+    }
     if (oldWidget.radiation != widget.radiation) {
       radiationOverride = null;
       radiationOverrideOnline = false;
@@ -589,13 +681,22 @@ class _ShelterMapState extends State<ShelterMap> {
             oldWidget.radiationOnline != widget.radiationOnline)) {
       idle();
     }
+    if (widget.snapshot != null && oldWidget.snapshot != widget.snapshot) {
+      nationalEventsError = null;
+    }
     if (oldWidget.events != widget.events ||
+        oldWidget.snapshot != widget.snapshot ||
         oldWidget.watchedLocations != widget.watchedLocations) {
       unawaited(syncContextLayers());
     }
+    if (!oldWidget.active && widget.active) {
+      unawaited(syncContextLayers());
+      unawaited(refreshNationalEvents());
+    }
     if (oldWidget.region != widget.region) {
-      savedNationalSnapshot = widget.repository.cached('PL');
+      nationalSnapshot = widget.repository.cached('PL');
       nationalEventsUpdatedAt = null;
+      nationalEventsError = null;
       idle();
     }
   }
@@ -636,6 +737,7 @@ class _ShelterMapState extends State<ShelterMap> {
 
   @override
   void dispose() {
+    widget.repository.officialMapWarnings.removeListener(updateDirectWarnings);
     ticket++;
     ready = false;
     controller = null;
@@ -1026,32 +1128,82 @@ class _ShelterMapState extends State<ShelterMap> {
     });
   }
 
-  Future<void> refreshNationalEvents() async {
-    if (widget.repository.api.isEmpty || nationalEventsLoading) {
+  Future<void> refreshNationalEvents({bool force = false}) async {
+    if (!ready ||
+        !widget.active ||
+        widget.repository.api.isEmpty ||
+        nationalEventsLoading) {
       return;
     }
     final now = DateTime.now();
-    if (nationalEventsUpdatedAt != null &&
+    if (!force &&
+        nationalEventsUpdatedAt != null &&
         now.difference(nationalEventsUpdatedAt!) < const Duration(minutes: 1)) {
       return;
     }
     setState(() => nationalEventsLoading = true);
-    final generation = widget.repository.dataGeneration;
+    final repository = widget.repository;
+    var directStarted = false;
+    void readDirect() {
+      if (directStarted || !mounted || !widget.active) return;
+      directStarted = true;
+      unawaited(repository.officialMapWarnings.refresh(force: force));
+    }
+
+    Timer? slowSnapshot;
+    if (force || currentNationalSnapshot == null) {
+      readDirect();
+    } else {
+      slowSnapshot = Timer(const Duration(seconds: 4), readDirect);
+    }
+    final generation = repository.dataGeneration;
     try {
-      final data = await widget.repository.refreshPolishWarningMap(
-        overview: true,
-      );
-      if (!mounted || generation != widget.repository.dataGeneration) return;
-      nationalWarnings = data;
-      nationalWarningsOnline = true;
-    } catch (_) {
-      nationalWarningsOnline = false;
+      try {
+        final data = await repository.refreshPolishWarningMap(overview: true);
+        if (!mounted || generation != repository.dataGeneration) return;
+        nationalWarnings = data;
+        nationalWarningsOnline = true;
+        nationalEventsError = null;
+        final snapshot = currentNationalSnapshot;
+        if (!data.includesRsoNotices &&
+            data.sources['RSO']?['lastSuccess'] != null &&
+            (snapshot == null || !usableRsoSnapshot(snapshot, data))) {
+          setState(() {});
+          unawaited(syncContextLayers());
+          try {
+            final refreshed = await repository.refresh('PL');
+            if (mounted && generation == repository.dataGeneration) {
+              nationalSnapshot = freshlyFetchedNationalSnapshot = refreshed;
+            }
+          } catch (_) {
+            // The overview remains usable even if RSO cannot be supplemented.
+          }
+        }
+        return;
+      } catch (_) {
+        if (!mounted || generation != repository.dataGeneration) return;
+        nationalWarningsOnline = false;
+      }
+      final snapshot = await repository.refresh('PL');
+      if (!mounted || generation != repository.dataGeneration) return;
+      nationalSnapshot = freshlyFetchedNationalSnapshot = snapshot;
+      nationalEventsError = null;
+    } catch (error) {
+      if (!mounted || generation != repository.dataGeneration) return;
+      freshlyFetchedNationalSnapshot = null;
+      if (error is ApiFailure && error.kind != ApiFailureKind.notConfigured) {
+        readDirect();
+      }
+      nationalEventsError = error is ApiFailure && error.statusCode != null
+          ? 'Nie udało się pobrać pełnej listy ostrzeżeń (HTTP ${error.statusCode}).'
+          : 'Nie udało się pobrać pełnej listy ostrzeżeń dla Polski.';
     } finally {
-      if (mounted) {
-        setState(() {
-          nationalEventsUpdatedAt = DateTime.now();
-          nationalEventsLoading = false;
-        });
+      slowSnapshot?.cancel();
+      nationalEventsUpdatedAt = DateTime.now();
+      nationalEventsLoading = false;
+      if (mounted && generation == repository.dataGeneration) {
+        setState(() {});
+        unawaited(syncContextLayers());
       }
     }
   }
@@ -1161,6 +1313,7 @@ class _ShelterMapState extends State<ShelterMap> {
     if (!ready || c == null || widget.ukraine) return;
     final current = ++ticket;
     setState(() => loading = true);
+    unawaited(refreshNationalEvents());
     MapRequest? request;
     try {
       final bounds = await c.getVisibleRegion();
@@ -1221,14 +1374,7 @@ class _ShelterMapState extends State<ShelterMap> {
       }
       if (!mounted || current != ticket) return;
       final zoom = (c.cameraPosition?.zoom ?? 5).clamp(0, 22).toDouble();
-      final shouldUseNationalOverview = zoom < 9;
-      if (overviewMode != shouldUseNationalOverview) {
-        setState(() => overviewMode = shouldUseNationalOverview);
-      }
-      if (shouldUseNationalOverview) {
-        await refreshNationalEvents();
-      }
-      if (!mounted || current != ticket) return;
+      shelterZoomVisible = mapShowsShelters(zoom);
       updateMapLegend(
         bbox,
         sheltersVisible:
@@ -1407,8 +1553,6 @@ class _ShelterMapState extends State<ShelterMap> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(title, style: Theme.of(sheetContext).textTheme.titleLarge),
-              const SizedBox(height: 4),
-              const Text('Wybierz konkretną pozycję do otwarcia.'),
               const SizedBox(height: 12),
               for (final event in events)
                 ListTile(
@@ -1423,11 +1567,18 @@ class _ShelterMapState extends State<ShelterMap> {
                   ),
                   title: Text(event.title),
                   subtitle: Text(
-                    mapEventIsImgw(event)
-                        ? 'Ostrzeżenie IMGW'
-                        : event.isRcb
-                        ? 'Alert RCB'
-                        : 'Alert lub komunikat',
+                    [
+                      safetySourceLabel(event),
+                      if (event.data['locationText'] case final String area
+                          when area.trim().isNotEmpty &&
+                              mapEventTerytCodes(event).isEmpty)
+                        area.trim()
+                      else if (event.areas.isNotEmpty)
+                        event.areas
+                            .map((code) => regions[code] ?? code)
+                            .join(', '),
+                      safetyEventTimeLabel(event),
+                    ].join('\n'),
                   ),
                   onTap: () {
                     Navigator.of(sheetContext).pop();
@@ -1521,7 +1672,7 @@ class _ShelterMapState extends State<ShelterMap> {
         'watched-points',
       ], null);
       if (contextHits.isNotEmpty && mounted) {
-        final hitEventIds = <String>{};
+        final renderedEventIds = <String>{};
         final hitEventPoints = <String>{};
         String? locationId;
         for (final rawHit in contextHits) {
@@ -1531,37 +1682,40 @@ class _ShelterMapState extends State<ShelterMap> {
           );
           final eventId = properties['eventId']?.toString();
           if (eventId != null && eventId.isNotEmpty) {
-            hitEventIds.add(eventId);
+            renderedEventIds.add(eventId);
             final pointKey = featurePointKey(rawHit);
             if (pointKey != null) hitEventPoints.add(pointKey);
           }
           locationId ??= properties['locationId']?.toString();
         }
 
-        // Red and blue collision markers are intentionally shifted on screen,
-        // but still represent the same underlying map coordinate. If the user
-        // taps either one, include every event anchored at that coordinate so
-        // the first choice is always ALERT vs IMGW, never whichever circle
-        // happened to win MapLibre hit-testing.
-        if (hitEventPoints.isNotEmpty) {
-          for (final feature in contextEventFeatures(DateTime.now())) {
-            final pointKey = featurePointKey(feature);
-            if (pointKey == null || !hitEventPoints.contains(pointKey)) {
-              continue;
-            }
-            final properties = feature['properties'];
-            if (properties is! Map) continue;
-            final eventId = properties['eventId']?.toString();
-            if (eventId != null && eventId.isNotEmpty) {
+        final now = DateTime.now();
+        final hitEventIds = <String>{};
+        // Include both color layers at each tapped coordinate and use only
+        // current features, which may have changed since MapLibre drew them.
+        if (renderedEventIds.isNotEmpty) {
+          for (final feature in contextEventFeatures(now)) {
+            final eventId = feature['properties']['eventId'] as String;
+            if (renderedEventIds.contains(eventId) ||
+                hitEventPoints.contains(featurePointKey(feature))) {
               hitEventIds.add(eventId);
             }
           }
         }
 
-        final hitEvents = <SafetyEvent>[
-          for (final event in contextEvents)
-            if (hitEventIds.contains(event.id)) event,
-        ];
+        final hitEvents =
+            [
+              for (final event in contextEvents)
+                if (hitEventIds.remove(event.id)) event,
+            ]..sort((a, b) {
+              final priority = safetyEventPriority(
+                a,
+                now,
+              ).compareTo(safetyEventPriority(b, now));
+              return priority != 0
+                  ? priority
+                  : safetyEventTime(b).compareTo(safetyEventTime(a));
+            });
         if (hitEvents.length == 1) {
           widget.openEvent(hitEvents.single);
           return;
@@ -1771,6 +1925,49 @@ class _ShelterMapState extends State<ShelterMap> {
     await c.animateCamera(CameraUpdate.newLatLngZoom(homeTarget, homeZoom));
   }
 
+  Future<void> focusWarningMarkers() async {
+    final c = controller;
+    if (c == null) return;
+    final points = contextEventFeatures(DateTime.now()).map((feature) {
+      final coordinates = feature['geometry']['coordinates'] as List;
+      return LatLng(
+        (coordinates[1] as num).toDouble(),
+        (coordinates[0] as num).toDouble(),
+      );
+    }).toList();
+    if (points.isEmpty) return;
+    var south = points.first.latitude, north = south;
+    var west = points.first.longitude, east = west;
+    for (final point in points.skip(1)) {
+      south = math.min(south, point.latitude);
+      north = math.max(north, point.latitude);
+      west = math.min(west, point.longitude);
+      east = math.max(east, point.longitude);
+    }
+    if (south == north && west == east) {
+      await c.animateCamera(CameraUpdate.newLatLngZoom(points.first, 7));
+      return;
+    }
+    await c.animateCamera(
+      CameraUpdate.newLatLngBounds(
+        LatLngBounds(
+          southwest: LatLng(south, west),
+          northeast: LatLng(north, east),
+        ),
+        left: 50,
+        right: 58,
+        top: 50,
+        bottom: 40,
+      ),
+    );
+  }
+
+  Future<void> focusShelters() async {
+    final c = controller;
+    if (c == null) return;
+    await c.animateCamera(CameraUpdate.zoomTo(shelterDetailZoom + 0.5));
+  }
+
   void setRadiationVisible(bool value) {
     setState(() {
       showRadiation = value;
@@ -1801,6 +1998,7 @@ class _ShelterMapState extends State<ShelterMap> {
   }
 
   Widget layerBar() {
+    final scheme = Theme.of(context).colorScheme;
     Widget chip(
       String label,
       Color color,
@@ -1811,10 +2009,10 @@ class _ShelterMapState extends State<ShelterMap> {
       selected: selected,
       showCheckmark: true,
       selectedColor: color.withValues(alpha: 0.22),
-      checkmarkColor: Theme.of(context).colorScheme.onSurface,
-      side: BorderSide(
-        color: selected ? color : Theme.of(context).colorScheme.outlineVariant,
-      ),
+      checkmarkColor: scheme.onSurface,
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      labelPadding: const EdgeInsets.symmetric(horizontal: 4),
+      side: BorderSide(color: selected ? color : scheme.outlineVariant),
       onSelected: onSelected,
     );
     return Row(
@@ -1824,7 +2022,7 @@ class _ShelterMapState extends State<ShelterMap> {
           child: SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              spacing: 8,
+              spacing: 6,
               children: [
                 chip('Alerty', const Color(0xffb3261e), showEvents, (value) {
                   setState(() => showEvents = value);
@@ -1851,7 +2049,7 @@ class _ShelterMapState extends State<ShelterMap> {
           ),
         ),
         const SizedBox(width: 8),
-        IconButton.filledTonal(
+        IconButton.outlined(
           tooltip: 'Opcje mapy',
           icon: const Icon(Icons.tune),
           onPressed: showLayers,
@@ -1952,6 +2150,17 @@ class _ShelterMapState extends State<ShelterMap> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget mapControl(Widget child) => Material(
+      color: scheme.surfaceContainerLowest,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(10),
+        side: BorderSide(color: scheme.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    );
+
     final fresh = online && viewport?.freshAt(DateTime.now()) == true;
     final showMapLegend =
         legendAlertsVisible ||
@@ -1979,8 +2188,13 @@ class _ShelterMapState extends State<ShelterMap> {
           height: (MediaQuery.sizeOf(context).height * 0.62)
               .clamp(430.0, 620.0)
               .toDouble(),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(18),
+          child: Material(
+            color: scheme.surfaceContainerLow,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(color: scheme.outlineVariant),
+            ),
+            clipBehavior: Clip.antiAlias,
             child: Stack(
               children: [
                 MapLibreMap(
@@ -2019,51 +2233,61 @@ class _ShelterMapState extends State<ShelterMap> {
                   featureTapsTriggersMapClick: true,
                 ),
                 Positioned(
-                  right: 8,
-                  top: 8,
+                  right: 10,
+                  top: 10,
                   child: Column(
                     children: [
-                      IconButton.filledTonal(
-                        tooltip: 'Przybliż',
-                        onPressed: () => zoom(1),
-                        icon: const Icon(Icons.add),
+                      mapControl(
+                        Column(
+                          children: [
+                            IconButton(
+                              tooltip: 'Przybliż',
+                              onPressed: () => zoom(1),
+                              icon: const Icon(Icons.add),
+                            ),
+                            SizedBox(
+                              width: 44,
+                              child: Divider(color: scheme.outlineVariant),
+                            ),
+                            IconButton(
+                              tooltip: 'Oddal',
+                              onPressed: () => zoom(-1),
+                              icon: const Icon(Icons.remove),
+                            ),
+                          ],
+                        ),
                       ),
-                      IconButton.filledTonal(
-                        tooltip: 'Oddal',
-                        onPressed: () => zoom(-1),
-                        icon: const Icon(Icons.remove),
-                      ),
+                      if (!widget.ukraine) ...[
+                        const SizedBox(height: 8),
+                        mapControl(
+                          IconButton(
+                            tooltip: 'Pokaż moją lokalizację',
+                            onPressed: locating ? null : locateUser,
+                            icon: locating
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(Icons.my_location),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
                 if (!widget.ukraine)
                   Positioned(
-                    right: 8,
-                    top: 112,
-                    child: IconButton.filledTonal(
-                      tooltip: 'Pokaż moją lokalizację',
-                      onPressed: locating ? null : locateUser,
-                      icon: locating
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.my_location),
-                    ),
-                  ),
-                if (!widget.ukraine)
-                  Positioned(
-                    left: 8,
-                    top: 8,
-                    child: Column(
-                      children: [
-                        IconButton.filledTonal(
-                          tooltip: 'Wróć do wybranej miejscowości',
-                          onPressed: goHome,
-                          icon: const Icon(Icons.home_outlined),
-                        ),
-                      ],
+                    left: 10,
+                    top: 10,
+                    child: mapControl(
+                      IconButton(
+                        tooltip: 'Wróć do wybranej miejscowości',
+                        onPressed: goHome,
+                        icon: const Icon(Icons.home_outlined),
+                      ),
                     ),
                   ),
                 if (loading)
@@ -2085,6 +2309,59 @@ class _ShelterMapState extends State<ShelterMap> {
               showWatched: legendWatchedVisible,
               showRadiation: legendRadiationVisible,
             ),
+          if ((showEvents || showImgw) &&
+              (nationalEventsError != null || newerDirectFeeds.isNotEmpty)) ...[
+            if (nationalEventsError != null)
+              Text(
+                nationalEventsError!,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            if (newerDirectFeeds.isNotEmpty)
+              Text(
+                'Ostatni odczyt bezpośredni: ${newerDirectFeeds.map((f) => "${f.label} · ${stamp(f.checkedAt.toIso8601String())}").join(", ")}',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            if (nationalEventsError != null && !nationalEventsLoading)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: () => refreshNationalEvents(force: true),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Odśwież ostrzeżenia'),
+                ),
+              ),
+          ],
+          if (ready &&
+              visibleLegendBbox != null &&
+              (showEvents || showImgw) &&
+              !legendAlertsVisible &&
+              !legendImgwVisible) ...[
+            if (hasWarningMarkers ||
+                nationalEventsLoading ||
+                nationalEventsError == null ||
+                newerDirectFeeds.isNotEmpty)
+              Text(
+                hasWarningMarkers
+                    ? 'Znaczniki ostrzeżeń są poza widocznym obszarem.'
+                    : nationalEventsLoading
+                    ? 'Pobieranie ostrzeżeń dla Polski…'
+                    : (currentNationalSnapshot == null &&
+                              nationalWarnings == null &&
+                              newerDirectFeeds.isEmpty
+                          ? 'Brak danych ostrzeżeń dla całej Polski.'
+                          : 'Brak znaczników dla włączonych warstw.'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            if (hasWarningMarkers)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: focusWarningMarkers,
+                  icon: const Icon(Icons.warning_amber_rounded),
+                  label: const Text('Pokaż ostrzeżenia na mapie'),
+                ),
+              ),
+          ],
           const SizedBox(height: 6),
           if (showEvents)
             Text(
@@ -2096,146 +2373,113 @@ class _ShelterMapState extends State<ShelterMap> {
               'IMGW: ${warningLayerStatus(imgw: true, hasMarkers: legendImgwVisible)}',
               style: Theme.of(context).textTheme.bodySmall,
             ),
-          if (showWatched)
-            Text(
-              legendWatchedVisible
-                  ? 'Obserwowane miejsca: widoczne w kadrze'
-                  : 'Obserwowane miejsca: brak punktów w kadrze',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          if (showRadiation)
-            Text(
-              !currentRadiationHasPoints
-                  ? (radiationRefreshRunning
-                        ? 'PAA: pobieranie danych…'
-                        : 'PAA: dane pomiarowe niedostępne')
-                  : !currentRadiationOnline
-                  ? 'PAA: ostatni zapis'
-                  : legendRadiationVisible
-                  ? 'PAA: widoczne w kadrze'
-                  : 'PAA: brak punktów w kadrze',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          Text(
-            !showShelters
-                ? 'Schronienia: warstwa wyłączona'
-                : overviewMode
-                ? 'Schronienia: przybliż mapę'
-                : viewport == null
-                ? (loading
-                      ? 'Ładowanie danych schronień…'
-                      : 'Schronienia: dane niedostępne')
-                : !online
-                ? 'Schronienia: zapisana kopia offline'
-                : fresh
-                ? 'Schronienia: dane źródła aktualne'
-                : 'Schronienia: aktualność danych niepotwierdzona',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-        ],
-        if (!widget.ukraine) ...[
-          const SizedBox(height: 10),
-          if (!showGpsInterference)
+          if (showShelters && !shelterZoomVisible)
             Align(
               alignment: Alignment.centerLeft,
-              child: FilterChip(
-                avatar: const Icon(Icons.satellite_alt_outlined),
-                label: const Text('Zakłócenia GPS/GNSS'),
-                selected: false,
-                onSelected: (value) =>
-                    unawaited(setGpsInterferenceVisible(value)),
+              child: TextButton.icon(
+                onPressed: focusShelters,
+                icon: const Icon(Icons.zoom_in),
+                label: const Text('Przybliż do schronień'),
               ),
             )
           else
-            Card(
-              elevation: 0,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
+            Text(
+              !showShelters
+                  ? 'Schronienia: warstwa wyłączona'
+                  : loading && viewport == null
+                  ? 'Ładowanie danych schronień…'
+                  : viewport == null
+                  ? 'Brak danych schronień dla tego obszaru.'
+                  : !online
+                  ? 'Schronienia: zapisana kopia offline'
+                  : fresh
+                  ? 'Schronienia: dane źródła aktualne'
+                  : 'Schronienia: aktualność danych niepotwierdzona',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+        ],
+        if (!widget.ukraine) ...[
+          const SizedBox(height: 10),
+          Card(
+            margin: EdgeInsets.zero,
+            clipBehavior: Clip.antiAlias,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SwitchListTile.adaptive(
+                  secondary: const Icon(Icons.satellite_alt_outlined),
+                  title: const Text('Zakłócenia GPS/GNSS'),
+                  subtitle: const Text('Dane dobowe GPSJAM'),
+                  value: showGpsInterference,
+                  onChanged: (value) =>
+                      unawaited(setGpsInterferenceVisible(value)),
+                ),
+                if (showGpsInterference) ...[
+                  const Divider(),
+                  if (gpsInterferenceLoading) const LinearProgressIndicator(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 12, 14, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Expanded(
-                          child: FilterChip(
-                            avatar: const Icon(Icons.satellite_alt_outlined),
-                            label: Text(
-                              showGpsInterference
-                                  ? 'Zakłócenia GPS/GNSS — włączone'
-                                  : 'Zakłócenia GPS/GNSS',
-                            ),
-                            selected: showGpsInterference,
-                            onSelected: (value) {
-                              unawaited(setGpsInterferenceVisible(value));
-                            },
-                          ),
+                        Text(
+                          gpsInterference == null
+                              ? gpsInterferenceLoading
+                                    ? 'Ładowanie dobowej mapy zakłóceń…'
+                                    : 'Brak dobowych danych zakłóceń.'
+                              : 'Dane dobowe: ${gpsInterference!.dataDate} UTC',
+                          style: Theme.of(context).textTheme.labelLarge,
                         ),
-                        if (gpsInterferenceLoading)
-                          const Padding(
-                            padding: EdgeInsets.only(left: 10),
-                            child: SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 12,
+                          runSpacing: 6,
+                          children: [
+                            gpsLegend(const Color(0xff43a047), 'Niskie 0–2%'),
+                            gpsLegend(
+                              const Color(0xfffdd835),
+                              'Średnie >2–10%',
+                            ),
+                            gpsLegend(const Color(0xffe53935), 'Wysokie >10%'),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        const Text(
+                          'Mapa pokazuje obniżoną dokładność nawigacji zgłoszoną przez samoloty w ciągu doby. Przyczyna zakłóceń pozostaje nieustalona.',
+                        ),
+                        if (gpsInterferenceError != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 6),
+                            child: Text(
+                              'Warstwa chwilowo niedostępna: $gpsInterferenceError',
                             ),
                           ),
+                        Wrap(
+                          spacing: 8,
+                          children: [
+                            TextButton.icon(
+                              onPressed: gpsInterferenceLoading
+                                  ? null
+                                  : () => unawaited(
+                                      refreshGpsInterferenceForCurrentViewport(),
+                                    ),
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('Odśwież'),
+                            ),
+                            TextButton(
+                              onPressed: () =>
+                                  widget.openLink('https://gpsjam.org/faq'),
+                              child: const Text('GPSJAM'),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
-                    if (showGpsInterference) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        gpsInterference == null
-                            ? 'Ładowanie dobowej mapy zakłóceń…'
-                            : 'Dane dobowe: ${gpsInterference!.dataDate} UTC',
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-                      const SizedBox(height: 7),
-                      Wrap(
-                        spacing: 14,
-                        runSpacing: 6,
-                        children: [
-                          gpsLegend(const Color(0xff43a047), 'Niskie 0–2%'),
-                          gpsLegend(const Color(0xfffdd835), 'Średnie >2–10%'),
-                          gpsLegend(const Color(0xffe53935), 'Wysokie >10%'),
-                        ],
-                      ),
-                      const SizedBox(height: 7),
-                      const Text(
-                        'Kolorowe heksy pokazują obszary, w których samoloty raportowały obniżoną dokładność nawigacji. Dane są agregowane dobowo i nie dowodzą celowego zagłuszania.',
-                      ),
-                      if (gpsInterferenceError != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: Text(
-                            'Warstwa chwilowo niedostępna: $gpsInterferenceError',
-                          ),
-                        ),
-                      Row(
-                        children: [
-                          TextButton.icon(
-                            onPressed: gpsInterferenceLoading
-                                ? null
-                                : () => unawaited(
-                                    refreshGpsInterferenceForCurrentViewport(),
-                                  ),
-                            icon: const Icon(Icons.refresh),
-                            label: const Text('Odśwież'),
-                          ),
-                          const Spacer(),
-                          TextButton(
-                            onPressed: () =>
-                                widget.openLink('https://gpsjam.org/faq'),
-                            child: const Text('GPSJAM'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
+                  ),
+                ],
+              ],
             ),
+          ),
         ],
         if (!widget.ukraine && showRadiation) ...[
           Text(
@@ -2246,7 +2490,7 @@ class _ShelterMapState extends State<ShelterMap> {
                   ).measurementText(DateTime.now(), currentRadiationOnline),
           ),
           const Text(
-            'Komunikaty PAA są dostępne w Statusie i Alert Center. Brak punktów na mapie nie oznacza braku zagrożenia.',
+            'Komunikaty PAA znajdziesz w zakładce Alerty. Brak punktów na mapie nie pozwala ocenić sytuacji radiacyjnej.',
           ),
           TextButton(
             onPressed: () =>

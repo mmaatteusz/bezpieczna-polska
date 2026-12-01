@@ -41,9 +41,17 @@ test('Polish warning map includes only current official alerts with mapped scope
   locationText:'TERYT: 0401',
  } as const;
  const {eventSchema}=await import('../src/domain.js');
+ const rso={...warning,messageContext:'UNKNOWN',verification:'UNVERIFIED',
+  sources:[{id:'RSO',name:'RSO',url:'https://komunikaty.tvp.pl/',tier:1}]} as const;
  try{
   for(const event of [
    {...warning,id:'eligible'},
+   {...rso,id:'rso-current'},
+   {...rso,id:'rso-no-expiry',validTo:null},
+   {...rso,id:'rso-exercise',messageContext:'EXERCISE'},
+   {...rso,id:'rso-expired',validTo:new Date(now-1).toISOString()},
+   {...rso,id:'rso-cancelled',lifecycle:'CANCELLED'},
+   {...warning,id:'other-unknown',messageContext:'UNKNOWN'},
    {...warning,id:'missing-area',locationText:'Zlewnia rzeki'},
    {...warning,id:'point',latitude:53.12,longitude:18.01},
    {...warning,id:'future',validFrom:new Date(now+30_000).toISOString()},
@@ -60,9 +68,13 @@ test('Polish warning map includes only current official alerts with mapped scope
   assert.equal(response.json().events[0].locationText,'TERYT: 0401');
   const overview=await app.inject('/v1/map/polish-warnings?mode=overview');
   assert.equal(overview.statusCode,200);
-  assert.deepEqual(Object.keys(overview.json()).sort(),['events','mode','regionId','schemaVersion','sources']);
+  assert.deepEqual(Object.keys(overview.json()).sort(),['events','includesRsoNotices','mode','regionId','schemaVersion','sources']);
   assert.equal(overview.json().mode,'overview');
-  assert.deepEqual(overview.json().events.map((e:{id:string})=>e.id),['eligible','missing-area','point']);
+  assert.equal(overview.json().includesRsoNotices,true);
+  const rsoNotice=overview.json().events.find((e:{id:string})=>e.id==='rso-current');
+  assert.equal(rsoNotice?.messageContext,'UNKNOWN');
+  assert.equal(rsoNotice?.verification,'UNVERIFIED');
+  assert.deepEqual(overview.json().events.map((e:{id:string})=>e.id),['eligible','missing-area','point','rso-current']);
 
  }finally{
   await app.close();

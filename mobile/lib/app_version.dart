@@ -1,12 +1,9 @@
 // Generated from backend/package.json + mobile/pubspec.yaml by scripts/sync-mobile-version.mjs.
 // Run node scripts/sync-mobile-version.mjs after changing both release versions.
-const appVersion = String.fromEnvironment(
-  'APP_VERSION',
-  defaultValue: '0.1.0-beta.6',
-);
+const appVersion = String.fromEnvironment('APP_VERSION', defaultValue: '1.0.0');
 const appBuildNumber = String.fromEnvironment(
   'APP_BUILD_NUMBER',
-  defaultValue: '83',
+  defaultValue: '84',
 );
 const appChannel = String.fromEnvironment(
   'APP_CHANNEL',
