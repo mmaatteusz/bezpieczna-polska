@@ -5,6 +5,10 @@ on:
   push:
     branches: [main]
     tags: ['v*-rc.*']
+  workflow_run:
+    workflows: [Deploy Oracle candidate]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
     inputs:
       publish_release:
@@ -22,6 +26,7 @@ env:
   FLUTTER_SUPPRESS_ANALYTICS: 'true'
 jobs:
   verify:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository && github.event.workflow_run.head_sha == github.sha && contains(github.event.workflow_run.head_commit.message, '[release-stable]'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     services:
@@ -120,7 +125,7 @@ jobs:
     permissions:
       contents: write
     needs: verify
-    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch'
+    if: startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch' || github.event_name == 'workflow_run'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -129,7 +134,7 @@ jobs:
       APP_ENV: production
       BP_ENV: production
       ENABLE_DEVELOPER_SETTINGS: 'false'
-      BACKEND_SHA: ${{ vars.PRODUCTION_BACKEND_SHA }}
+      BACKEND_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || vars.PRODUCTION_BACKEND_SHA }}
       ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
       ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
@@ -255,7 +260,7 @@ jobs:
           path: output/
           if-no-files-found: error
       - name: Publish verified GitHub release
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release && steps.signing.outputs.ready == 'true'
+        if: (github.event_name == 'workflow_run' || (github.event_name == 'workflow_dispatch' && inputs.publish_release)) && steps.signing.outputs.ready == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
