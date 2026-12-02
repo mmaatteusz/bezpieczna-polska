@@ -44,6 +44,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AlertsScreen(
+            initialRegion: 'PL',
             events: const [],
             current: false,
             hasSavedData: true,
@@ -157,6 +158,7 @@ void main() {
           home: Scaffold(
             body: StatefulBuilder(
               builder: (context, state) => AlertsScreen(
+                initialRegion: 'PL',
                 events: [older, current],
                 readRevisions: read,
                 onOpenEvent: (e) => state(() => read[e.id] = e.revision),
@@ -227,12 +229,25 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final nationwide = find.byKey(const ValueKey('alerts-pick-PL'));
+      expect(tester.widget<ListTile>(nationwide).trailing, isA<Text>());
+      expect((tester.widget<ListTile>(nationwide).trailing! as Text).data, '3');
+      final kujawsko = find.byKey(const ValueKey('alerts-pick-04'));
+      expect((tester.widget<ListTile>(kujawsko).trailing! as Text).data, '2');
+      await tester.tap(nationwide);
+      await tester.pumpAndSettle();
+
       expect(find.byKey(const ValueKey('alert-region-04')), findsOneWidget);
       expect(find.byKey(const ValueKey('alert-region-14')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('alert-region-__MULTI_REGION__')),
         findsOneWidget,
       );
+      expect(find.text('Alert kujawsko-pomorski'), findsNothing);
+      expect(find.text('Alert mazowiecki'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('alert-region-04')));
+      await tester.tap(find.byKey(const ValueKey('alert-region-14')));
+      await tester.pumpAndSettle();
       expect(find.text('Alert kujawsko-pomorski'), findsOneWidget);
       expect(find.text('Alert mazowiecki'), findsOneWidget);
       expect(find.text('Alert wieloregionalny'), findsOneWidget);
@@ -377,6 +392,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AlertsScreen(
+            initialRegion: '04',
             events: [
               warning(id: 'storm', validTo: '2099-09-26T18:00:00Z'),
               warning(
@@ -471,6 +487,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AlertsScreen(
+            initialRegion: '04',
             events: events,
             onOpenEvent: (_) {},
             onRefresh: () async {},
@@ -489,6 +506,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Alert przewijania 79'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('alerts-change-region')).hitTestable(),
+      findsOneWidget,
+    );
     expect(find.byType(ErrorWidget), findsNothing);
     expect(tester.takeException(), isNull);
   });

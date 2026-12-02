@@ -12,6 +12,8 @@ class AlertsScreen extends StatefulWidget {
   final List<SafetyEvent> events;
   final bool checking, current, hasPartialData, hasSavedData, historyLimited;
   final String? error, scopeLabel;
+  final String? initialRegion;
+  final Future<void> Function(String)? onRegionSelected;
   final void Function(SafetyEvent) onOpenEvent;
   final Future<void> Function() onRefresh;
   final Map<String, int> readRevisions;
@@ -26,6 +28,8 @@ class AlertsScreen extends StatefulWidget {
     this.historyLimited = false,
     this.error,
     this.scopeLabel,
+    this.initialRegion,
+    this.onRegionSelected,
     required this.onOpenEvent,
     required this.onRefresh,
     this.readRevisions = const {},
@@ -88,7 +92,115 @@ String alertRegionBucketForDisplay(Iterable<String> rawAreas) {
 
 class _AlertsScreenState extends State<AlertsScreen> {
   final _search = TextEditingController();
+  final _expandedProvinces = <String>{};
+  late String? _selectedRegion = regions.containsKey(widget.initialRegion)
+      ? widget.initialRegion
+      : null;
   String get query => _search.text;
+
+  Future<void> _selectRegion(String code) async {
+    if (_selectedRegion != code) {
+      FocusScope.of(context).unfocus();
+      setState(() {
+        _selectedRegion = code;
+        _expandedProvinces.clear();
+      });
+      await widget.onRegionSelected?.call(code);
+    }
+  }
+
+  Map<String, int>? _activeWarningCounts() {
+    if (!widget.current || widget.checking) return null;
+    final now = DateTime.now();
+    final warnings = deduplicateSafetyEventsForDisplay(
+      widget.events.where(
+        (event) =>
+            mapEventIsLive(event, now) &&
+            safetyEventPriority(event, now) <
+                SafetyVisualLevel.information.index,
+      ),
+    );
+    final counts = <String, int>{'PL': warnings.length};
+    var nationwide = 0;
+    for (final event in warnings) {
+      final areas = _safeAreas(event);
+      if (areas.contains('PL')) {
+        nationwide++;
+        continue;
+      }
+      for (final area in areas) {
+        counts.update(area, (count) => count + 1, ifAbsent: () => 1);
+      }
+    }
+    for (final code in regions.keys.where((code) => code != 'PL')) {
+      counts.update(
+        code,
+        (count) => count + nationwide,
+        ifAbsent: () => nationwide,
+      );
+    }
+    return counts;
+  }
+
+  Widget _regionPicker(BuildContext context, ValueChanged<String> onSelect) {
+    final theme = Theme.of(context);
+    final counts = _activeWarningCounts();
+    return ListView(
+      key: const PageStorageKey('alerts-region-picker'),
+      primary: false,
+      padding: const EdgeInsets.fromLTRB(18, 12, 18, 24),
+      children: [
+        Text('Wybierz województwo', style: theme.textTheme.headlineSmall),
+        const SizedBox(height: 12),
+        if (widget.checking) const LinearProgressIndicator(),
+        if (counts != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              'Liczba aktywnych ostrzeżeń',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+        for (final entry in regions.entries)
+          ListTile(
+            key: ValueKey('alerts-pick-${entry.key}'),
+            selected: _selectedRegion == entry.key,
+            leading: Icon(
+              entry.key == 'PL' ? Icons.public : Icons.place_outlined,
+            ),
+            title: Text(entry.value),
+            trailing: counts == null
+                ? null
+                : Text(
+                    '${counts[entry.key] ?? 0}',
+                    semanticsLabel:
+                        'Aktywne ostrzeżenia: ${counts[entry.key] ?? 0}',
+                  ),
+            onTap: () => onSelect(entry.key),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _changeRegion() async {
+    final region = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.85,
+        child: SafeArea(
+          top: false,
+          child: _regionPicker(
+            context,
+            (value) => Navigator.pop(context, value),
+          ),
+        ),
+      ),
+    );
+    if (mounted && region != null) await _selectRegion(region);
+  }
 
   @override
   void dispose() {
@@ -168,6 +280,12 @@ class _AlertsScreenState extends State<AlertsScreen> {
     final newsByEvent = <SafetyEvent, ({String label, DateTime time})>{};
     final filtered = <SafetyEvent>[];
     for (final event in widget.events.where(_matchesTextAndCategory)) {
+      if (_selectedRegion != 'PL') {
+        final areas = _safeAreas(event);
+        if (!areas.contains(_selectedRegion) && !areas.contains('PL')) {
+          continue;
+        }
+      }
       final news = safetyEventNews(event, widget.readRevisions, now);
       if (_matchesLifecycle(event, now) ||
           (lifecycle == 'Aktywne' && news != null)) {
@@ -240,6 +358,39 @@ class _AlertsScreenState extends State<AlertsScreen> {
   }
 
   List<WidgetBuilder> _sectionEntries(_AlertRegionSection section) {
+    final collapsible =
+        _selectedRegion == 'PL' &&
+        query.trim().isEmpty &&
+        section.key != 'PL' &&
+        regions.containsKey(section.key);
+    final expanded = _expandedProvinces.contains(section.key);
+    if (collapsible) {
+      return [
+        (context) => ListTile(
+          key: ValueKey('alert-region-${section.key}'),
+          title: Text(section.title),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '${section.items.length}',
+                semanticsLabel: 'Liczba komunikatów: ${section.items.length}',
+              ),
+              const SizedBox(width: 8),
+              Icon(expanded ? Icons.expand_less : Icons.expand_more),
+            ],
+          ),
+          onTap: () => setState(() {
+            if (expanded) {
+              _expandedProvinces.remove(section.key);
+            } else {
+              _expandedProvinces.add(section.key);
+            }
+          }),
+        ),
+        if (expanded) ...section.items.map((item) => _cardEntry(section, item)),
+      ];
+    }
     final entries = <WidgetBuilder>[
       (context) => Padding(
         key: ValueKey('alert-region-${section.key}'),
@@ -277,21 +428,23 @@ class _AlertsScreenState extends State<AlertsScreen> {
       ),
     ];
 
-    for (final item in section.items) {
-      entries.add(
-        (context) => SafetyEventCard(
-          key: ValueKey('alert-card-${section.key}-${item.event.id}'),
-          event: item.event,
-          groupedCount: item.groupedCount,
-          areaOverride: item.areas,
-          newsLabel: item.news?.label,
-          onTap: () => widget.onOpenEvent(item.event),
-        ),
-      );
-    }
-
+    entries.addAll(section.items.map((item) => _cardEntry(section, item)));
     return entries;
   }
+
+  WidgetBuilder _cardEntry(
+    _AlertRegionSection section,
+    _AlertDisplayItem item,
+  ) =>
+      (context) => SafetyEventCard(
+        key: ValueKey('alert-card-${section.key}-${item.event.id}'),
+        event: item.event,
+        compact: true,
+        groupedCount: item.groupedCount,
+        areaOverride: item.areas,
+        newsLabel: item.news?.label,
+        onTap: () => widget.onOpenEvent(item.event),
+      );
 
   Widget _filters(BuildContext context) {
     final theme = Theme.of(context);
@@ -305,7 +458,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
         title: const Text('Filtry i wyszukiwanie'),
         subtitle: Text(
           [
-            ?widget.scopeLabel,
+            if (widget.scopeLabel case final label?) 'Dostępne dane: $label',
             lifecycle,
             if (category != 'Wszystkie') category,
             if (query.trim().isNotEmpty) '„${query.trim()}”',
@@ -385,7 +538,31 @@ class _AlertsScreenState extends State<AlertsScreen> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => Center(
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 720),
+      child: _selectedRegion == null
+          ? _regionPicker(context, _selectRegion)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 8, 18, 4),
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('alerts-change-region'),
+                    onPressed: _changeRegion,
+                    icon: const Icon(Icons.expand_more),
+                    iconAlignment: IconAlignment.end,
+                    label: Text(regions[_selectedRegion]!),
+                  ),
+                ),
+                Expanded(child: _buildAlertsList(context)),
+              ],
+            ),
+    ),
+  );
+
+  Widget _buildAlertsList(BuildContext context) {
     final items = _displayItems();
     final sections = _regionSections(items);
     final theme = Theme.of(context);
@@ -463,7 +640,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
               contentPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               leading: Icon(Icons.notifications_none_rounded),
               title: Text('Brak alertów dla wybranego widoku'),
-              subtitle: Text('Zmień filtry albo wyszukiwane hasło.'),
+              subtitle: Text('Zmień obszar, filtry albo wyszukiwane hasło.'),
             ),
           ),
         ),
@@ -474,20 +651,15 @@ class _AlertsScreenState extends State<AlertsScreen> {
       }
     }
 
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
-        child: RefreshIndicator(
-          onRefresh: widget.onRefresh,
-          child: ListView.builder(
-            key: const PageStorageKey('alerts-by-region'),
-            physics: const AlwaysScrollableScrollPhysics(),
-            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 24),
-            itemCount: entries.length,
-            itemBuilder: (context, index) => entries[index](context),
-          ),
-        ),
+    return RefreshIndicator(
+      onRefresh: widget.onRefresh,
+      child: ListView.builder(
+        key: PageStorageKey('alerts-by-region-$_selectedRegion'),
+        physics: const AlwaysScrollableScrollPhysics(),
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+        itemCount: entries.length,
+        itemBuilder: (context, index) => entries[index](context),
       ),
     );
   }

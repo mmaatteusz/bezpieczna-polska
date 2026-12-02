@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:bezpieczna_polska/main.dart';
 import 'package:bezpieczna_polska/model.dart';
+import 'package:bezpieczna_polska/ui/safety_event_card.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -88,6 +89,8 @@ void main() {
       );
       await tester.tap(find.text('Alerty').last);
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('alerts-pick-06')));
+      await tester.pumpAndSettle();
 
       await tester.tap(find.text('Filtry i wyszukiwanie'));
       await tester.pumpAndSettle();
@@ -99,15 +102,12 @@ void main() {
             matching: find.byType(Scrollable),
           )
           .first;
-      await tester.scrollUntilVisible(
-        find.text('Utrudnienia na przejściu granicznym w Hrebennem'),
-        250,
-        scrollable: alertsScroll,
+      final notice = find.descendant(
+        of: find.byType(SafetyEventCard),
+        matching: find.text('Utrudnienia na przejściu granicznym w Hrebennem'),
       );
-      expect(
-        find.text('Utrudnienia na przejściu granicznym w Hrebennem'),
-        findsOneWidget,
-      );
+      await tester.scrollUntilVisible(notice, 250, scrollable: alertsScroll);
+      expect(notice, findsOneWidget);
       await tester.scrollUntilVisible(
         find.widgetWithText(FilterChip, 'Granica'),
         -250,
@@ -115,15 +115,8 @@ void main() {
       );
       await tester.tap(find.widgetWithText(FilterChip, 'Granica'));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(
-        find.text('Utrudnienia na przejściu granicznym w Hrebennem'),
-        250,
-        scrollable: alertsScroll,
-      );
-      expect(
-        find.text('Utrudnienia na przejściu granicznym w Hrebennem'),
-        findsOneWidget,
-      );
+      await tester.scrollUntilVisible(notice, 250, scrollable: alertsScroll);
+      expect(notice, findsOneWidget);
     },
   );
 }

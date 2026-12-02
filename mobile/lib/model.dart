@@ -589,6 +589,7 @@ class DataRepository {
           .trim()
           .replaceAll(RegExp(r'/+$'), '');
   String get region => prefs.getString('region') ?? 'PL';
+  String? get alertsRegion => prefs.getString('alerts_region');
 
   String? get primaryLocationLabel =>
       prefs.getString('primary_location_label')?.trim().isNotEmpty == true
@@ -779,6 +780,11 @@ class DataRepository {
   Future<void> setRegion(String value) async {
     if (!regions.containsKey(value)) throw ArgumentError('Region');
     await prefs.setString('region', value);
+  }
+
+  Future<void> setAlertsRegion(String value) async {
+    if (!regions.containsKey(value)) throw ArgumentError.value(value, 'value');
+    await prefs.setString('alerts_region', value);
   }
 
   String get ukraineCacheKey => 'ukraine:$api';
