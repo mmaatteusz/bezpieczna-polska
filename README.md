@@ -51,7 +51,7 @@ Po ręcznym wdrożeniu na VM publikację stabilnego wydania uruchamia workflow `
 | Mapa | Warstwy komunikatów, IMGW, schronień i PAA; granice województw, szczegóły obiektów i legenda zależna od widoku. |
 | Schronienia | Lista, wyszukiwanie, najbliższe punkty i przejście do zewnętrznej nawigacji. Wpis w katalogu nie gwarantuje otwarcia ani dostępności obiektu. |
 | PAA | Komunikaty i pomiary promieniowania z datą oraz źródłem. |
-| NEPTUN | Bieżące wpisy, odtwarzanie opublikowanych śladów historycznych i warstwa oficjalnych ostrzeżeń bez IMGW. Opcjonalna warstwa lotów pasażerskich Flightradar24 wymaga konfiguracji API na backendzie. Położenia zagrożeń są przybliżone. |
+| NEPTUN | Bieżące wpisy, odtwarzanie opublikowanych śladów historycznych i warstwa oficjalnych ostrzeżeń bez IMGW. Mapa pasażerska jest dostępna przez zewnętrzny odnośnik do Flightradar24. Położenia zagrożeń są przybliżone. |
 | Ukraina | Warstwa UkraineAlarm API v3, gdy backend ma klucz. Alarmy Ukrainy nie zmieniają statusu Polski. |
 | GNSS / GPS | Dzienne dane GPSJAM o dokładności pozycji samolotów oraz odnośnik do zewnętrznej mapy RTGMS. GPSJAM nie jest pomiarem GPS telefonu ani samodzielnym dowodem zagłuszania. |
 | Obserwowane miejsca i push | Zapis miejsc, wybór kategorii, rejestracja urządzenia i rzeczywisty test push przez backend. |
@@ -81,7 +81,6 @@ Wyniki wcześniejszych audytów są zapisami z konkretnego dnia. [Stan infrastru
 | P0 | Pełna polityka prywatności, publiczny kontakt, retencja i Data safety | [Polityka prywatności](docs/PRIVACY_POLICY.md) zawiera administratora i publiczny kontakt; pozostają ograniczenia retencji beta oraz weryfikacja formularza [Data safety](docs/PLAY_DATA_SAFETY.md) |
 | P0 | TalkBack, duży tekst, odmowa GPS/push, słaba sieć i dłuższe działanie mapy | Próby z rzeczywistymi użytkownikami pozostają do wykonania |
 | P1 | Poprzedni publiczny APK → nowy APK z zachowaniem danych i push | [Kontrola artefaktów i procedura](docs/ANDROID_RELEASE_MIGRATION.md) są w repozytorium; pełny test migracji pozostaje do wykonania |
-| P1 | Flightradar24 | Kod jest na `main`; wymagane są dostęp API, sprawdzenie uprawnień i kosztów oraz konfiguracja i test danych na żywo |
 | P1 | Wydajność backendu i monitoring przed większym ruchem | Aktualizacja różnic, metryki i opcjonalne role procesów są w kodzie; [pomiary i wdrożenie](docs/BACKEND_CAPACITY.md) wymagają weryfikacji na hoście |
 
 Pozostałe zadania i kolejność wdrożeń: [ROADMAP.md](docs/ROADMAP.md). [Integracja 17 PR-ów](docs/PR_INTEGRATION_2026-10-04.md) łączy poprawki we wspólnym kodzie. Opublikowany APK i działający backend wymagają osobnego builda oraz wdrożenia.

@@ -2203,6 +2203,7 @@ class _ShelterMapState extends State<ShelterMap> {
             child: Stack(
               children: [
                 MapLibreMap(
+                  compassEnabled: false,
                   styleString: onlineStyle,
                   // MapLibre draws later annotation managers above earlier ones.
                   annotationOrder: const [
@@ -2242,6 +2243,8 @@ class _ShelterMapState extends State<ShelterMap> {
                   top: 10,
                   child: Column(
                     children: [
+                      MapNorthButton(controller: () => controller),
+                      const SizedBox(height: 8),
                       mapControl(
                         Column(
                           children: [
