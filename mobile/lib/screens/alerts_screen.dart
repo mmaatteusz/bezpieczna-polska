@@ -53,6 +53,13 @@ class _AlertDisplayItem {
   });
 }
 
+typedef _NoticeGroupKey = ({
+  String title,
+  String areas,
+  String source,
+  DateTime end,
+});
+
 class _AlertRegionSection {
   final String key;
   final String title;
@@ -93,6 +100,7 @@ String alertRegionBucketForDisplay(Iterable<String> rawAreas) {
 class _AlertsScreenState extends State<AlertsScreen> {
   final _search = TextEditingController();
   final _expandedProvinces = <String>{};
+  final _expandedNoticeGroups = <_NoticeGroupKey>{};
   late String? _selectedRegion = regions.containsKey(widget.initialRegion)
       ? widget.initialRegion
       : null;
@@ -104,6 +112,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
       setState(() {
         _selectedRegion = code;
         _expandedProvinces.clear();
+        _expandedNoticeGroups.clear();
       });
       await widget.onRegionSelected?.call(code);
     }
@@ -388,7 +397,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
             }
           }),
         ),
-        if (expanded) ...section.items.map((item) => _cardEntry(section, item)),
+        if (expanded) ..._noticeEntries(section),
       ];
     }
     final entries = <WidgetBuilder>[
@@ -428,18 +437,94 @@ class _AlertsScreenState extends State<AlertsScreen> {
       ),
     ];
 
-    entries.addAll(section.items.map((item) => _cardEntry(section, item)));
+    entries.addAll(_noticeEntries(section));
     return entries;
+  }
+
+  _NoticeGroupKey? _noticeGroupKey(_AlertDisplayItem item, DateTime now) {
+    final event = item.event;
+    final end = DateTime.tryParse(event.data['validTo']?.toString() ?? '');
+    if (item.groupedCount != 1 ||
+        item.areas.isEmpty ||
+        end == null ||
+        !event.isRso ||
+        safetyVisualLevel(event, now) != SafetyVisualLevel.information ||
+        const {'EXERCISE', 'TEST'}.contains(event.data['messageContext'])) {
+      return null;
+    }
+
+    final title = event.title
+        .toLowerCase()
+        .replaceAll(RegExp(r'["„“”«»!]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (title.isEmpty) return null;
+    return (
+      title: title,
+      areas: item.areas.join(','),
+      source: safetySourceLabel(event),
+      end: end.toUtc(),
+    );
+  }
+
+  Iterable<WidgetBuilder> _noticeEntries(_AlertRegionSection section) sync* {
+    final now = DateTime.now();
+    final groups = <Object, List<_AlertDisplayItem>>{};
+    for (final item in section.items) {
+      final key = _noticeGroupKey(item, now) ?? item;
+      groups.putIfAbsent(key, () => []).add(item);
+    }
+
+    for (final entry in groups.entries) {
+      final group = entry.value;
+      final key = entry.key;
+      if (group.length == 1 || key is! _NoticeGroupKey) {
+        yield _cardEntry(section, group.single);
+        continue;
+      }
+
+      final expanded = _expandedNoticeGroups.contains(key);
+      final event = group.first.event;
+      yield (context) => Card(
+        key: ValueKey(key),
+        margin: const EdgeInsets.only(bottom: 10),
+        clipBehavior: Clip.antiAlias,
+        child: Semantics(
+          expanded: expanded,
+          child: ListTile(
+            leading: const Icon(Icons.info_outline_rounded),
+            title: Text(event.title),
+            subtitle: Text(
+              'Komunikaty: ${group.length} · ${safetyEventTimeLabel(event)}',
+            ),
+            trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+            onTap: () => setState(() {
+              if (expanded) {
+                _expandedNoticeGroups.remove(key);
+              } else {
+                _expandedNoticeGroups.add(key);
+              }
+            }),
+          ),
+        ),
+      );
+      if (expanded) {
+        for (final item in group) {
+          yield _cardEntry(section, item, compact: false);
+        }
+      }
+    }
   }
 
   WidgetBuilder _cardEntry(
     _AlertRegionSection section,
-    _AlertDisplayItem item,
-  ) =>
+    _AlertDisplayItem item, {
+    bool compact = true,
+  }) =>
       (context) => SafetyEventCard(
         key: ValueKey('alert-card-${section.key}-${item.event.id}'),
         event: item.event,
-        compact: true,
+        compact: compact,
         groupedCount: item.groupedCount,
         areaOverride: item.areas,
         newsLabel: item.news?.label,

@@ -37,6 +37,65 @@ SafetyEvent warning({
 });
 
 void main() {
+  testWidgets('similar RSO notices expand to their original reports', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final notices = [
+      for (final (index, title) in [
+        'Uwaga SMOG',
+        'UWAGA "SMOG"',
+        'UWAGA SMOG !!!',
+        'UWAGA SMOG !!!',
+      ].indexed)
+        warning(
+          id: 'notice-$index',
+          title: title,
+          description: 'Treść komunikatu $index',
+          validTo: '2099-12-31T23:59:00Z',
+        )..data.addAll({'severity': 'NORMAL', 'officialWarning': false}),
+      warning(
+        id: 'another-date',
+        title: 'Uwaga SMOG',
+        validTo: '2099-12-30T23:59:00Z',
+      )..data.addAll({'severity': 'NORMAL', 'officialWarning': false}),
+      warning(
+        id: 'high-warning',
+        title: 'Uwaga SMOG',
+        validTo: '2099-12-31T23:59:00Z',
+      ),
+    ];
+    String? opened;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AlertsScreen(
+            initialRegion: '04',
+            events: notices,
+            onOpenEvent: (event) => opened = event.id,
+            onRefresh: () async {},
+          ),
+        ),
+      ),
+    );
+
+    final group = find.textContaining('Komunikaty: 4 ·');
+    final second = find.byKey(const ValueKey('alert-card-04-notice-1'));
+    expect(group, findsOneWidget);
+    expect(find.byType(SafetyEventCard), findsNWidgets(2));
+    expect(second, findsNothing);
+    await tester.tap(group);
+    await tester.pumpAndSettle();
+    expect(find.byType(SafetyEventCard), findsNWidgets(6));
+    expect(find.text('Treść komunikatu 1'), findsOneWidget);
+    await tester.tap(second);
+    expect(opened, 'notice-1');
+  });
+
   testWidgets('Alerts shows unavailability before using a saved empty result', (
     tester,
   ) async {
