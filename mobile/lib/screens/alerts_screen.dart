@@ -147,10 +147,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
   bool _matchesLifecycle(SafetyEvent event, DateTime now) =>
       switch (lifecycle) {
         'Aktywne' =>
-          safetyEventIsActive(event, now) ||
-              (event.data['messageContext'] == 'UNKNOWN' &&
-                  event.isRso &&
-                  mapEventIsLive(event, now)),
+          safetyEventIsActive(event, now) || mapRsoNoticeIsLive(event, now),
         'Zakończone' => safetyEventIsHistorical(event, now),
         _ => true,
       };

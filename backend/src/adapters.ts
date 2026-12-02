@@ -11,7 +11,7 @@ import {wczkAdapters,WCZK_PODKARPACKIE} from './wczk-adapter.js';
 import {securityLevelsAdapter} from './security-level-adapter.js';
 import * as cheerio from 'cheerio';
 import {DateTime} from 'luxon';
-import {eventSchema,REGIONS,type Event,type Health} from './domain.js';
+import {eventSchema,isRcbCancellationNotice,REGIONS,type Event,type Health} from './domain.js';
 import {Store} from './store.js';
 import {SOURCES, type SourceAdapter} from './source-adapter.js';
 import {rcbAdapter} from './rcb-adapter.js';
@@ -59,10 +59,7 @@ export function parseRso(xml:string,now=new Date()):Event[]{
    // of dropping the entire feed; unknown non-empty alarm markers fail safe high.
    e.severity='HIGH';
   }
-  const rcb=/^alert\s+rcb\b/iu.test(e.title);
-  const cancellationTitle=/^alert\s+rcb[\s\-–—:/]*(?:zakończenie|odwołanie)(?=[\s.!:]|$)/iu.test(e.title);
-  const cancellationLead=/^[\s„"“]*(?:uwaga[!.]\s*)*(?:odwołano zagrożenie|zakończył się atak powietrzny)\b/iu.test(e.description);
-  if(rcb&&(cancellationTitle||cancellationLead)){
+  if(isRcbCancellationNotice(e.title,e.description)){
    e.lifecycle='CANCELLED';
    e.severity='INFORMATIONAL';
   }
