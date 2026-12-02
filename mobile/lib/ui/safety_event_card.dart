@@ -387,8 +387,7 @@ class SafetyEventCard extends StatelessWidget {
     final label = safetyEventTimeLabel(event);
     final start = event.data['validFrom']?.toString();
     final from = DateTime.tryParse(start ?? '');
-    if (!compact ||
-        from == null ||
+    if (from == null ||
         !from.isAfter(DateTime.now()) ||
         safetyEventIsHistorical(event)) {
       return label;
@@ -413,6 +412,7 @@ class SafetyEventCard extends StatelessWidget {
       if (!compact) ...[originLabel, verificationLabel, event.badge],
       if (compact &&
           (event.data['verification'] == 'REFUTED' ||
+              event.data['lifecycle'] == 'SCHEDULED' ||
               const {
                 'EXERCISE',
                 'TEST',

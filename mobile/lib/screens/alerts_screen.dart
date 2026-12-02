@@ -41,24 +41,63 @@ class AlertsScreen extends StatefulWidget {
 
 class _AlertDisplayItem {
   final SafetyEvent event;
-  final int groupedCount;
   final List<String> areas;
   final ({String label, DateTime time})? news;
 
   const _AlertDisplayItem({
     required this.event,
-    required this.groupedCount,
     required this.areas,
     required this.news,
   });
 }
 
-typedef _NoticeGroupKey = ({
-  String title,
-  String areas,
-  String source,
-  DateTime end,
-});
+typedef _NoticeGroupKey = ({String topic, String scope, bool historical});
+
+final _weatherTopicPatterns = <RegExp, String>{
+  RegExp(
+    r'^opady marznące(?:\s*(?:[/.]\s*\d|[-–—]?\s*stopień\s+\d))?(?:\s*\(\d+ powiat(?:y|ów)?\))?$',
+  ): 'Opady marznące',
+  RegExp(
+    r'^silny mróz(?:\s*(?:[/.]\s*\d|[-–—]?\s*stopień\s+\d))?(?:\s*\(\d+ powiat(?:y|ów)?\))?$',
+  ): 'Silny mróz',
+  RegExp(r'^(?:ostrzeżenie hydrologiczne\s*:\s*)?susza hydrologiczna\b'):
+      'Susza hydrologiczna',
+  RegExp(r'^gwałtowne wzrosty stanów wody\b'): 'Gwałtowne wzrosty stanów wody',
+};
+final _imgwWarningLevel = RegExp(r'^(.+?)\s+[-–—]\s*stopień\s+[1-3]$');
+
+({String key, String? label}) _alertTopic(SafetyEvent event) {
+  final title = event.title
+      .toLowerCase()
+      .replaceAll(RegExp(r'["„“”«»!]'), '')
+      .replaceAllMapped(
+        RegExp(r'\bpm\s*(10|2[.,]5)\b'),
+        (match) => 'pm${match[1]!.replaceAll('.', ',')}',
+      )
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim()
+      .replaceFirst(RegExp(r'\.+$'), '');
+  final fromImgw = event.sources.any(
+    (source) => const {'IMGW_METEO', 'IMGW_HYDRO'}.contains(source['id']),
+  );
+  final subject = fromImgw
+      ? title.replaceFirst(RegExp(r'^imgw\s*:\s*'), '')
+      : title;
+  for (final entry in _weatherTopicPatterns.entries) {
+    if (entry.key.hasMatch(subject)) {
+      return (key: entry.value.toLowerCase(), label: entry.value);
+    }
+  }
+  if ((fromImgw ? _imgwWarningLevel.firstMatch(subject) : null)
+      case final match?) {
+    final topic = match[1]!;
+    return (
+      key: 'WEATHER:$topic',
+      label: topic[0].toUpperCase() + topic.substring(1),
+    );
+  }
+  return (key: '${event.data['eventType'] ?? 'OTHER'}:$subject', label: null);
+}
 
 class _AlertRegionSection {
   final String key;
@@ -268,7 +307,11 @@ class _AlertsScreenState extends State<AlertsScreen> {
   bool _matchesLifecycle(SafetyEvent event, DateTime now) =>
       switch (lifecycle) {
         'Aktywne' =>
-          safetyEventIsActive(event, now) || mapRsoNoticeIsLive(event, now),
+          safetyEventIsActive(event, now) ||
+              mapRsoNoticeIsLive(event, now) ||
+              (event.data['messageContext'] == 'ACTUAL' &&
+                  event.data['isDemo'] != true &&
+                  _isUpcoming(event, now)),
         'Zakończone' => safetyEventIsHistorical(event, now),
         _ => true,
       };
@@ -284,8 +327,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
     return safetyEventTime(b.event).compareTo(safetyEventTime(a.event));
   }
 
-  List<_AlertDisplayItem> _displayItems() {
-    final now = DateTime.now();
+  List<_AlertDisplayItem> _displayItems(DateTime now) {
     final newsByEvent = <SafetyEvent, ({String label, DateTime time})>{};
     final filtered = <SafetyEvent>[];
     for (final event in widget.events.where(_matchesTextAndCategory)) {
@@ -303,26 +345,39 @@ class _AlertsScreenState extends State<AlertsScreen> {
       }
     }
 
-    final grouped = groupSafetyEventsForDashboard(filtered);
-    return grouped
+    return deduplicateSafetyEventsForDisplay(filtered)
         .map(
-          (group) => _AlertDisplayItem(
-            event: group.primary,
-            groupedCount: group.count,
-            areas: alertRegionCodesForDisplay(group.areas),
-            news: newsByEvent[group.primary],
+          (event) => _AlertDisplayItem(
+            event: event,
+            areas: _safeAreas(event),
+            news: newsByEvent[event],
           ),
         )
         .toList();
   }
 
-  List<_AlertRegionSection> _regionSections(List<_AlertDisplayItem> items) {
+  String _scopeFor(_AlertDisplayItem item) {
+    final scope = alertRegionBucketForDisplay(item.areas);
+    return scope == _multiRegionKey && _selectedRegion != 'PL'
+        ? _selectedRegion!
+        : scope;
+  }
+
+  List<_AlertRegionSection> _regionSections(
+    List<_AlertDisplayItem> items,
+    DateTime now,
+  ) {
     final buckets = <String, List<_AlertDisplayItem>>{};
+    final recentGroups = {
+      for (final item in items)
+        if (item.news != null) ?_noticeGroupKey(item, now),
+    };
 
     for (final item in items) {
-      final key = item.news == null
-          ? alertRegionBucketForDisplay(item.areas)
-          : _recentKey;
+      final key =
+          item.news != null || recentGroups.contains(_noticeGroupKey(item, now))
+          ? _recentKey
+          : _scopeFor(item);
       buckets.putIfAbsent(key, () => <_AlertDisplayItem>[]).add(item);
     }
     for (final bucket in buckets.values) {
@@ -366,7 +421,10 @@ class _AlertsScreenState extends State<AlertsScreen> {
     return sections;
   }
 
-  List<WidgetBuilder> _sectionEntries(_AlertRegionSection section) {
+  List<WidgetBuilder> _sectionEntries(
+    _AlertRegionSection section,
+    DateTime now,
+  ) {
     final collapsible =
         _selectedRegion == 'PL' &&
         query.trim().isEmpty &&
@@ -397,7 +455,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
             }
           }),
         ),
-        if (expanded) ..._noticeEntries(section),
+        if (expanded) ..._noticeEntries(section, now),
       ];
     }
     final entries = <WidgetBuilder>[
@@ -437,38 +495,40 @@ class _AlertsScreenState extends State<AlertsScreen> {
       ),
     ];
 
-    entries.addAll(_noticeEntries(section));
+    entries.addAll(_noticeEntries(section, now));
     return entries;
+  }
+
+  bool _isUpcoming(SafetyEvent event, DateTime now) {
+    if (safetyEventIsHistorical(event, now)) return false;
+    final start = DateTime.tryParse(event.data['validFrom']?.toString() ?? '');
+    return event.data['lifecycle'] == 'SCHEDULED' ||
+        start?.isAfter(now) == true;
   }
 
   _NoticeGroupKey? _noticeGroupKey(_AlertDisplayItem item, DateTime now) {
     final event = item.event;
-    final end = DateTime.tryParse(event.data['validTo']?.toString() ?? '');
-    if (item.groupedCount != 1 ||
-        item.areas.isEmpty ||
-        end == null ||
-        !event.isRso ||
-        safetyVisualLevel(event, now) != SafetyVisualLevel.information ||
+    if (event.isRcb ||
+        event.isRcbCancellationFromRso ||
+        RegExp(
+          r'^alert[\s-]+rcb[!.\s]*$',
+          caseSensitive: false,
+        ).hasMatch(event.title) ||
+        event.data['verification'] == 'REFUTED' ||
         const {'EXERCISE', 'TEST'}.contains(event.data['messageContext'])) {
       return null;
     }
-
-    final title = event.title
-        .toLowerCase()
-        .replaceAll(RegExp(r'["„“”«»!]'), '')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    if (title.isEmpty) return null;
     return (
-      title: title,
-      areas: item.areas.join(','),
-      source: safetySourceLabel(event),
-      end: end.toUtc(),
+      topic: _alertTopic(event).key,
+      scope: _scopeFor(item),
+      historical: safetyEventIsHistorical(event, now),
     );
   }
 
-  Iterable<WidgetBuilder> _noticeEntries(_AlertRegionSection section) sync* {
-    final now = DateTime.now();
+  Iterable<WidgetBuilder> _noticeEntries(
+    _AlertRegionSection section,
+    DateTime now,
+  ) sync* {
     final groups = <Object, List<_AlertDisplayItem>>{};
     for (final item in section.items) {
       final key = _noticeGroupKey(item, now) ?? item;
@@ -485,29 +545,54 @@ class _AlertsScreenState extends State<AlertsScreen> {
 
       final expanded = _expandedNoticeGroups.contains(key);
       final event = group.first.event;
-      yield (context) => Card(
-        key: ValueKey(key),
-        margin: const EdgeInsets.only(bottom: 10),
-        clipBehavior: Clip.antiAlias,
-        child: Semantics(
-          expanded: expanded,
-          child: ListTile(
-            leading: const Icon(Icons.info_outline_rounded),
-            title: Text(event.title),
-            subtitle: Text(
-              'Komunikaty: ${group.length} · ${safetyEventTimeLabel(event)}',
-            ),
-            trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
-            onTap: () => setState(() {
-              if (expanded) {
-                _expandedNoticeGroups.remove(key);
-              } else {
-                _expandedNoticeGroups.add(key);
-              }
-            }),
-          ),
-        ),
+      final mixedPriority = group.any(
+        (item) =>
+            safetyVisualLevel(item.event, now) != safetyVisualLevel(event, now),
       );
+      final timeLabels = {
+        for (final item in group) safetyEventTimeLabel(item.event, now),
+      };
+      final starts = {for (final item in group) item.event.data['validFrom']};
+      final upcoming = group
+          .where((item) => _isUpcoming(item.event, now))
+          .length;
+      final period = switch (upcoming) {
+        _ when key.historical => 'Zakończone',
+        _ when upcoming == group.length => 'Nadchodzące · sprawdź terminy',
+        > 0 => 'Różne terminy · Nadchodzące: $upcoming',
+        _ when timeLabels.length == 1 && starts.length == 1 =>
+          timeLabels.single,
+        _ => 'Różne terminy',
+      };
+      yield (context) {
+        final visual = safetyEventAppearance(context, event);
+        final label = _alertTopic(event).label ?? event.title;
+        return Card(
+          key: ValueKey(key),
+          margin: const EdgeInsets.only(bottom: 10),
+          color: visual.fill,
+          clipBehavior: Clip.antiAlias,
+          child: Semantics(
+            expanded: expanded,
+            child: ListTile(
+              leading: Icon(visual.icon, color: visual.accent),
+              title: Text(label),
+              subtitle: Text(
+                '${mixedPriority ? 'Najwyższa ważność: ' : ''}'
+                '${visual.label} · Komunikaty: ${group.length}\n$period',
+              ),
+              trailing: Icon(expanded ? Icons.expand_less : Icons.expand_more),
+              onTap: () => setState(() {
+                if (expanded) {
+                  _expandedNoticeGroups.remove(key);
+                } else {
+                  _expandedNoticeGroups.add(key);
+                }
+              }),
+            ),
+          ),
+        );
+      };
       if (expanded) {
         for (final item in group) {
           yield _cardEntry(section, item, compact: false);
@@ -525,7 +610,6 @@ class _AlertsScreenState extends State<AlertsScreen> {
         key: ValueKey('alert-card-${section.key}-${item.event.id}'),
         event: item.event,
         compact: compact,
-        groupedCount: item.groupedCount,
         areaOverride: item.areas,
         newsLabel: item.news?.label,
         onTap: () => widget.onOpenEvent(item.event),
@@ -648,8 +732,9 @@ class _AlertsScreenState extends State<AlertsScreen> {
   );
 
   Widget _buildAlertsList(BuildContext context) {
-    final items = _displayItems();
-    final sections = _regionSections(items);
+    final now = DateTime.now();
+    final items = _displayItems(now);
+    final sections = _regionSections(items, now);
     final theme = Theme.of(context);
     final affectedProvinces = {
       for (final item in items)
@@ -732,7 +817,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
       );
     } else {
       for (final section in sections) {
-        entries.addAll(_sectionEntries(section));
+        entries.addAll(_sectionEntries(section, now));
       }
     }
 

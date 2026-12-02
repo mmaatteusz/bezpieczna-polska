@@ -40,7 +40,7 @@ void main() {
   testWidgets('similar RSO notices expand to their original reports', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.physicalSize = const Size(390, 2400);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -83,10 +83,10 @@ void main() {
       ),
     );
 
-    final group = find.textContaining('Komunikaty: 4 ·');
+    final group = find.textContaining('Komunikaty: 6\nRóżne terminy');
     final second = find.byKey(const ValueKey('alert-card-04-notice-1'));
     expect(group, findsOneWidget);
-    expect(find.byType(SafetyEventCard), findsNWidgets(2));
+    expect(find.byType(SafetyEventCard), findsNothing);
     expect(second, findsNothing);
     await tester.tap(group);
     await tester.pumpAndSettle();
@@ -94,6 +94,70 @@ void main() {
     expect(find.text('Treść komunikatu 1'), findsOneWidget);
     await tester.tap(second);
     expect(opened, 'notice-1');
+  });
+
+  testWidgets('weather groups preserve sources, coverage and validity', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final warnings = [
+      warning(
+        id: 'rso-1',
+        title: 'Opady marznące/1',
+        validTo: '2099-12-29T23:59:00Z',
+      ),
+      warning(
+        id: 'rso-2',
+        title: 'Opady marznące/1 (13 powiatów)',
+        validTo: '2099-12-30T23:59:00Z',
+      ),
+      warning(
+        id: 'imgw-1',
+        title: 'IMGW: Opady marznące — stopień 1',
+        validTo: '2099-12-31T23:59:00Z',
+        sourceId: 'IMGW_METEO',
+        sourceName: 'IMGW-PIB',
+        regions: ['04', '14'],
+      ),
+      warning(
+          id: 'imgw-future',
+          title: 'IMGW: Opady marznące — stopień 1',
+          validTo: '2099-12-31T23:59:00Z',
+          sourceId: 'IMGW_METEO',
+        )
+        ..data.addAll({
+          'lifecycle': 'SCHEDULED',
+          'validFrom': '2099-12-31T12:00:00Z',
+        }),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AlertsScreen(
+            initialRegion: '04',
+            events: warnings,
+            onOpenEvent: (_) {},
+            onRefresh: () async {},
+          ),
+        ),
+      ),
+    );
+    final group = find.textContaining(
+      'Wysokie · Komunikaty: 4\nRóżne terminy · Nadchodzące: 1',
+    );
+    final upcoming = find.byKey(const ValueKey('alert-card-04-imgw-future'));
+    expect(group, findsOneWidget);
+    expect(find.text('Opady marznące'), findsOneWidget);
+    expect(upcoming, findsNothing);
+    await tester.tap(group);
+    await tester.pumpAndSettle();
+    expect(upcoming, findsOneWidget);
+    expect(find.byKey(const ValueKey('alert-card-04-imgw-1')), findsOneWidget);
+    expect(find.text('Kujawsko-pomorskie, Mazowieckie'), findsOneWidget);
+    expect(find.text('IMGW-PIB'), findsOneWidget);
   });
 
   testWidgets('Alerts shows unavailability before using a saved empty result', (
