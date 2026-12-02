@@ -17,7 +17,7 @@ Bezpieczna Polska zbiera komunikaty z oficjalnych źródeł, pokazuje ich zasię
 
 ## Stan projektu i pobieranie
 
-Aktualny kod rozwojowy: **1.0.0** (`build 84`).
+Aktualny kod rozwojowy: **1.0.1** (`build 85`).
 
 **Android jest priorytetem.** Publikacja w Google Play pozostaje w przygotowaniu. Kod i konfiguracja iOS znajdują się w repozytorium, lecz iOS nie jest obecnie celem wydania.
 
@@ -32,7 +32,7 @@ APK pobieraj z [GitHub Releases](https://github.com/mmaatteusz/bezpieczna-polska
 
 Workflow `Auto bump prerelease on main` obsługuje numerację prerelease i uruchamia build testowego APK. Samo podbicie wersji nie oznacza publikacji w sklepie ani wdrożenia backendu. Więcej: [kanały Android, podpisy i wydania](docs/PRODUCTION_RUNBOOK.md).
 
-**Wydanie 1.0.0 jest przygotowane do publikacji.** Przy sprawdzeniu 1 grudnia 2026 r. API Oracle działało na wersji 0.1.0-beta.6, a próba automatycznego wdrożenia 1.0.0 zakończyła się przekroczeniem czasu połączenia SSH. Produkcyjne APK i AAB 1.0.0 wymagają wdrożenia backendu oraz przejścia kontroli wydania. [Informacje o wydaniu](docs/releases/1.0.0.md).
+**Wydanie 1.0.1** porządkuje przeglądanie alertów według województwa i grupuje powtarzające się ostrzeżenia. Podpisane APK i AAB są publikowane po kontroli produkcyjnego API. [Informacje o wydaniu](docs/releases/1.0.1.md).
 
 Workflow [Publish Android beta](.github/workflows/beta-release.yml) dla commita oznaczonego `[release-beta]` czeka na pełną regresję i kontrolę infrastruktury, wdraża jego dokładny SHA na Oracle, a następnie publikuje prerelease z przetestowanym APK ARM64 i sumą SHA-256. APK zawiera konfigurację Firebase. Backend przed wysyłką ponownie sprawdza preferencje urządzenia; zakończenie alarmu UkraineAlarm wywnioskowane tylko ze zniknięcia z feedu nie powoduje push (pozostaje w historii).
 
@@ -76,7 +76,6 @@ Wyniki wcześniejszych audytów są zapisami z konkretnego dnia. [Stan infrastru
 
 | Priorytet | Zadanie | Stan pracy |
 | --- | --- | --- |
-| P0 | Wdrożenie 1.0.0 na Oracle i publikacja APK/AAB | Poprzednia próba SSH zakończyła się timeoutem; po wdrożeniu wymagane są kontrola runtime i publikacja |
 | P0 | Precyzyjna sytuacja lokalna na Start, świeżość wszystkich istotnych źródeł | Kod zintegrowany; pozostaje próba na rzeczywistym Androidzie |
 | P0 | Wygaśnięcie push, odrzucanie starych komunikatów i otwieranie właściwego alertu | Kod zintegrowany: TTL, ponowna kontrola aktualności i otwieranie alertu; pozostaje test urządzenia |
 | P0 | Pełna polityka prywatności, publiczny kontakt, retencja i Data safety | [Polityka prywatności](docs/PRIVACY_POLICY.md) zawiera administratora i publiczny kontakt; pozostają ograniczenia retencji beta oraz weryfikacja formularza [Data safety](docs/PLAY_DATA_SAFETY.md) |
