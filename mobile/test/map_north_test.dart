@@ -1,4 +1,6 @@
 import 'package:bezpieczna_polska/map_interaction.dart';
+import 'package:bezpieczna_polska/neptun.dart';
+import 'package:bezpieczna_polska/ukraine.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -30,6 +32,28 @@ class _CompassMapPlatform extends MapLibrePlatform {
 }
 
 void main() {
+  for (final (label, map) in const [
+    ('NEPTUN', NeptunMap(data: null)),
+    ('Ukraina', UkraineMap(data: null, online: false)),
+  ]) {
+    testWidgets('$label exposes the compass without the passenger layer', (
+      tester,
+    ) async {
+      final createInstance = MapLibrePlatform.createInstance;
+      MapLibrePlatform.createInstance = _CompassMapPlatform.new;
+      addTearDown(() => MapLibrePlatform.createInstance = createInstance);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(body: SingleChildScrollView(child: map)),
+        ),
+      );
+      expect(find.byTooltip('Ustaw mapę na północ'), findsOneWidget);
+      expect(find.text('Loty na żywo'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('compass resets bearing while retaining the camera position', (
     tester,
   ) async {
