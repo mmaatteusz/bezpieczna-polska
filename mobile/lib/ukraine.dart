@@ -516,21 +516,32 @@ class _UkraineMapState extends State<UkraineMap> {
     children: [
       SizedBox(
         height: 320,
-        child: MapLibreMap(
-          gestureRecognizers: mapGestureRecognizers(),
-          styleString: const String.fromEnvironment(
-            'MAP_STYLE_URL',
-            defaultValue: 'https://tiles.openfreemap.org/styles/liberty',
-          ),
-          initialCameraPosition: const CameraPosition(
-            target: LatLng(49, 31),
-            zoom: 4.5,
-          ),
-          onMapCreated: (c) => controller = c,
-          onStyleLoadedCallback: styled,
-          onMapClick: (point, coordinates) =>
-              unawaited(handleMapTap(point, coordinates)),
-          featureTapsTriggersMapClick: true,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            MapLibreMap(
+              compassEnabled: false,
+              gestureRecognizers: mapGestureRecognizers(),
+              styleString: const String.fromEnvironment(
+                'MAP_STYLE_URL',
+                defaultValue: 'https://tiles.openfreemap.org/styles/liberty',
+              ),
+              initialCameraPosition: const CameraPosition(
+                target: LatLng(49, 31),
+                zoom: 4.5,
+              ),
+              onMapCreated: (c) => controller = c,
+              onStyleLoadedCallback: styled,
+              onMapClick: (point, coordinates) =>
+                  unawaited(handleMapTap(point, coordinates)),
+              featureTapsTriggersMapClick: true,
+            ),
+            Positioned(
+              top: 10,
+              right: 10,
+              child: MapNorthButton(controller: () => controller),
+            ),
+          ],
         ),
       ),
       const Text(
