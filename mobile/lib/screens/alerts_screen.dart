@@ -308,7 +308,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
         title: const Text('Filtry i wyszukiwanie'),
         subtitle: Text(
           [
-            if (widget.scopeLabel case final scope?) scope,
+            ?widget.scopeLabel,
             lifecycle,
             if (category != 'Wszystkie') category,
             if (query.trim().isNotEmpty) '„${query.trim()}”',
