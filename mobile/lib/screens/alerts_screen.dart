@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../map_layers.dart';
 import '../model.dart';
 import '../ui/safety_event_card.dart';
 
@@ -9,8 +10,8 @@ const _recentKey = '__RECENT__';
 
 class AlertsScreen extends StatefulWidget {
   final List<SafetyEvent> events;
-  final bool checking, current, hasSavedData, historyLimited;
-  final String? error;
+  final bool checking, current, hasPartialData, hasSavedData, historyLimited;
+  final String? error, scopeLabel;
   final void Function(SafetyEvent) onOpenEvent;
   final Future<void> Function() onRefresh;
   final Map<String, int> readRevisions;
@@ -20,9 +21,11 @@ class AlertsScreen extends StatefulWidget {
     required this.events,
     this.checking = false,
     this.current = true,
+    this.hasPartialData = false,
     this.hasSavedData = false,
     this.historyLimited = false,
     this.error,
+    this.scopeLabel,
     required this.onOpenEvent,
     required this.onRefresh,
     this.readRevisions = const {},
@@ -143,7 +146,11 @@ class _AlertsScreenState extends State<AlertsScreen> {
 
   bool _matchesLifecycle(SafetyEvent event, DateTime now) =>
       switch (lifecycle) {
-        'Aktywne' => safetyEventIsActive(event, now),
+        'Aktywne' =>
+          safetyEventIsActive(event, now) ||
+              (event.data['messageContext'] == 'UNKNOWN' &&
+                  event.isRso &&
+                  mapEventIsLive(event, now)),
         'Zakończone' => safetyEventIsHistorical(event, now),
         _ => true,
       };
@@ -301,6 +308,7 @@ class _AlertsScreenState extends State<AlertsScreen> {
         title: const Text('Filtry i wyszukiwanie'),
         subtitle: Text(
           [
+            if (widget.scopeLabel case final scope?) scope,
             lifecycle,
             if (category != 'Wszystkie') category,
             if (query.trim().isNotEmpty) '„${query.trim()}”',
@@ -395,14 +403,28 @@ class _AlertsScreenState extends State<AlertsScreen> {
       if (!widget.checking && !widget.current)
         (context) => Card(
           child: ListTile(
-            leading: const Icon(Icons.cloud_off_outlined),
-            title: const Text('Nie można sprawdzić aktualnych alertów'),
+            leading: Icon(
+              widget.hasPartialData
+                  ? Icons.info_outline
+                  : Icons.cloud_off_outlined,
+            ),
+            title: Text(
+              widget.hasPartialData
+                  ? 'Aktualność części źródeł niepotwierdzona'
+                  : 'Nie można sprawdzić aktualnych alertów',
+            ),
             subtitle: Text(
               [
                 if (widget.error != null) widget.error!,
                 if (widget.hasSavedData) 'Wyświetlasz ostatni zapis.',
-                if (widget.error == null && !widget.hasSavedData)
+                if (widget.hasPartialData && items.isNotEmpty)
+                  'Poniżej są dostępne komunikaty.',
+                if (widget.error == null &&
+                    !widget.hasSavedData &&
+                    !widget.hasPartialData)
                   'Bieżące dane źródeł są niekompletne lub niedostępne.',
+                if (widget.hasPartialData && items.isEmpty)
+                  'Nie udało się potwierdzić, czy lista jest kompletna.',
               ].join(' '),
             ),
             trailing: IconButton(

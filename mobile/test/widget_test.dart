@@ -18,6 +18,7 @@ import 'package:bezpieczna_polska/shelter_map.dart';
 
 import 'model_test.dart' show data, response;
 import 'official_map_warnings_test.dart' show notice, reply;
+import 'start_alert_regression_test.dart' show warning;
 
 // Only the native surface is substituted. Data parsing/cache have independent tests.
 class TestMapPlatform extends MapLibrePlatform {
@@ -134,6 +135,72 @@ void main() {
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
+  testWidgets(
+    'Alerts shows nationwide dated RSO notices with local Home data',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final liveNotice = warning(
+        id: 'outside-region',
+        title: 'Komunikat z Mazowsza',
+        validTo: '2099-12-01T18:00:00Z',
+        regions: ['14'],
+      );
+      liveNotice.data.addAll({
+        'messageContext': 'UNKNOWN',
+        'verification': 'UNVERIFIED',
+        'officialWarning': false,
+        'severity': 'INFORMATIONAL',
+      });
+      final exercise = warning(
+        id: 'exercise',
+        title: 'Ćwiczenia syren w Mazowieckiem',
+        validTo: '2099-12-01T18:00:00Z',
+        regions: ['14'],
+      );
+      exercise.data['messageContext'] = 'UNKNOWN';
+      final repo = DataRepository(
+        prefs,
+        buildApi: 'https://test.example',
+        client: MockClient((request) async {
+          if (request.url.host != 'test.example' ||
+              request.url.path != '/v1/snapshot') {
+            return http.Response('{}', 503);
+          }
+          final requestedRegion = request.url.queryParameters['regionId']!;
+          return response({
+            ...data(region: requestedRegion),
+            if (requestedRegion == 'PL')
+              'events': [liveNotice.data, exercise.data],
+          });
+        }),
+      );
+      await repo.setPrimaryLocation(
+        label: 'Bydgoszcz',
+        latitude: 53.1,
+        longitude: 18,
+        regionId: '04',
+      );
+      await tester.pumpWidget(SafetyApp(repository: repo));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<DashboardScreen>(find.byType(DashboardScreen)).region,
+        '04',
+      );
+
+      await tester.tap(find.text('Alerty').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Cała Polska · Aktywne'), findsOneWidget);
+      expect(
+        find.text('Aktualność części źródeł niepotwierdzona'),
+        findsOneWidget,
+      );
+      expect(find.text('Komunikat z Mazowsza'), findsOneWidget);
+      expect(find.text('Ćwiczenia syren w Mazowieckiem'), findsNothing);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('four-tab phone layout, focused home, map and deliberate SOS', (
     tester,
   ) async {

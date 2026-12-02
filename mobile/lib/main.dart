@@ -301,6 +301,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   late String region;
   String? localityLabel;
   Snapshot? snapshot, nationalSnapshot;
+  bool nationalOnline = false, nationalLoading = false;
+  String? nationalError;
   AroundResult? localityAround;
   OfflineRegionPackage? offlinePackageData;
   String? error;
@@ -324,6 +326,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     region = widget.repository.region;
     localityLabel = widget.repository.primaryLocationLabel;
     snapshot = widget.repository.cached(region);
+    nationalSnapshot = widget.repository.cached('PL');
     unawaited(loadOffline());
     loadSeen();
     timer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -335,7 +338,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           !loading &&
           widget.repository.api.isNotEmpty &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        unawaited(refresh());
+        unawaited(_refreshVisibleData());
       }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -384,7 +387,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed &&
         widget.repository.api.isNotEmpty) {
-      unawaited(refresh());
+      unawaited(_refreshVisibleData());
     } else if (state == AppLifecycleState.resumed) {
       unawaited(_retryPendingPushOpen());
     }
@@ -456,6 +459,48 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _refreshVisibleData() async {
+    await Future.wait([
+      refresh(),
+      if (page == 2 && region != 'PL') _refreshNationalAlerts(),
+    ]);
+  }
+
+  Future<void> _refreshNationalAlerts() async {
+    final repository = widget.repository;
+    if (nationalLoading || repository.api.isEmpty) return;
+    final dataGeneration = repository.dataGeneration;
+    bool sameBackend() =>
+        mounted && dataGeneration == repository.dataGeneration;
+
+    setState(() {
+      nationalLoading = true;
+      nationalError = null;
+    });
+    try {
+      final result = await repository.refresh('PL');
+      if (sameBackend()) {
+        setState(() {
+          nationalSnapshot = result;
+          nationalOnline = true;
+        });
+      }
+    } catch (failure) {
+      if (sameBackend()) {
+        setState(() {
+          nationalOnline = false;
+          nationalError = apiFailureMessage(
+            failure is FormatException
+                ? const ApiFailure(ApiFailureKind.invalidResponse)
+                : failure,
+          );
+        });
+      }
+    } finally {
+      if (sameBackend()) setState(() => nationalLoading = false);
+    }
+  }
+
   Future<void> startupSync() async {
     final repository = widget.repository;
     final api = repository.api, dataGeneration = repository.dataGeneration;
@@ -484,13 +529,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     try {
       await Future.wait([
         refresh(),
-        if (target != 'PL')
-          ignoreFailure(() async {
-            final result = await repository.refresh('PL');
-            if (sameConfiguration()) {
-              setState(() => nationalSnapshot = result);
-            }
-          }),
+        if (target != 'PL') _refreshNationalAlerts(),
         ignoreFailure(repository.refreshNeptun),
       ]);
       if (!sameConfiguration()) return;
@@ -859,6 +898,32 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   List<SafetyEvent> get events => snapshot?.alertEvents ?? [];
 
+  Widget _buildAlerts() {
+    final usingLocalSnapshot = region == 'PL';
+    final nationwide = usingLocalSnapshot ? snapshot : nationalSnapshot;
+    final displayed = nationwide ?? snapshot;
+    final alertsOnline = usingLocalSnapshot ? online : nationalOnline;
+    return AlertsScreen(
+      events: displayed?.alertEvents ?? const [],
+      scopeLabel: regions[displayed?.region ?? 'PL'],
+      checking:
+          (usingLocalSnapshot ? loading : nationalLoading) &&
+          nationwide == null,
+      current:
+          alertsOnline &&
+          dashboardSourcesFresh(nationwide, 'PL', DateTime.now()),
+      hasPartialData: alertsOnline && nationwide != null,
+      hasSavedData: nationwide != null
+          ? !alertsOnline
+          : !online && displayed != null,
+      historyLimited: displayed?.data['historyLimited'] == true,
+      error: usingLocalSnapshot ? error : nationalError,
+      onOpenEvent: details,
+      onRefresh: usingLocalSnapshot ? refresh : _refreshNationalAlerts,
+      readRevisions: seen,
+    );
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: SafetyAppBar(page: page, onSettings: settings),
@@ -898,21 +963,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   openLink: openLink,
                 )
               : const SizedBox.shrink(),
-          visitedPages.contains(2)
-              ? AlertsScreen(
-                  events: events,
-                  checking: loading && snapshot == null,
-                  current:
-                      online &&
-                      dashboardSourcesFresh(snapshot, region, DateTime.now()),
-                  hasSavedData: !online && snapshot != null,
-                  historyLimited: snapshot?.data['historyLimited'] == true,
-                  error: error,
-                  onOpenEvent: details,
-                  onRefresh: startupSync,
-                  readRevisions: seen,
-                )
-              : const SizedBox.shrink(),
+          visitedPages.contains(2) ? _buildAlerts() : const SizedBox.shrink(),
           visitedPages.contains(3)
               ? MoreScreen(
                   repository: widget.repository,
@@ -941,6 +992,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       visitedPages.add(index);
       page = index;
     });
+    if (index == 2 &&
+        region != 'PL' &&
+        (!nationalOnline ||
+            nationalSnapshot?.freshAt(DateTime.now()) != true)) {
+      unawaited(_refreshNationalAlerts());
+    }
   }
 
   Future<void> call112() async {
@@ -1150,6 +1207,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         setState(() {
                           snapshot = null;
                           nationalSnapshot = null;
+                          nationalOnline = nationalLoading = false;
+                          nationalError = null;
                           online = false;
                           loading = false;
                           seen = {};
@@ -1292,7 +1351,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   if (mounted) {
                     setState(() {
                       snapshot = widget.repository.cached(region);
-                      nationalSnapshot = null;
+                      nationalSnapshot = widget.repository.cached('PL');
+                      nationalOnline = nationalLoading = false;
+                      nationalError = null;
                       online = false;
                       loading = false;
                       loadSeen();
