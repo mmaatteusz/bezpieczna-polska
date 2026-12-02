@@ -52,7 +52,7 @@ test('around endpoint requires PostGIS and validates coordinates',async()=>{
 
 test('PostGIS around keeps distance and regional relevance separate',{skip:!process.env.TEST_DATABASE_URL},async()=>{
  const db=openDb(process.env.TEST_DATABASE_URL),store=new Store(db);await store.init();
- const ids=['near','far','regional','subset','ended','exercise'];
+ const ids=['near','far','regional','subset','ended','exercise','rso-near','rso-far','rso-anchor','rso-training','rso-cancel'];
  try{
   await store.put(event('near'));
   await store.put(event('far',{latitude:54.35,longitude:18.65,locationText:'Gdańsk'}));
@@ -60,6 +60,17 @@ test('PostGIS around keeps distance and regional relevance separate',{skip:!proc
   await store.put(event('subset',{latitude:null,longitude:null,geometry:null,locationText:'Powiat bydgoski',areaPrecision:'PROVINCE_SUBSET'}));
   await store.put(event('ended',{lifecycle:'ENDED'}));
   await store.put(event('exercise',{messageContext:'EXERCISE'}));
+  const rso:Partial<Event>={
+   title:'UWAGA HAŁAS',description:'Komunikat o możliwym hałasie.',
+   sources:[{id:'RSO',name:'RSO',url:'https://komunikaty.tvp.pl/',tier:1}],
+   messageContext:'UNKNOWN',verification:'UNVERIFIED',officialWarning:false,
+   validTo:'2099-12-04T22:59:00Z',
+  };
+  await store.put(event('rso-near',{...rso,longitude:17.96}));
+  await store.put(event('rso-far',{...rso,longitude:18.35}));
+  await store.put(event('rso-anchor',{...rso,latitude:null,longitude:null,areaPrecision:'PROVINCE'}));
+  await store.put(event('rso-training',{...rso,title:'Trening syren'}));
+  await store.put(event('rso-cancel',{...rso,title:'Alert RCB: odwołanie'}));
   const app=await buildApp(store);
   try{
    const response=await app.inject({method:'POST',url:'/v1/around',payload:{latitude:53.12,longitude:18.01,radiusKm:5,regionId:'04'}});
@@ -70,7 +81,9 @@ test('PostGIS around keeps distance and regional relevance separate',{skip:!proc
    assert.equal(body.coverage.spatial,'PARTIAL_GEOMETRY_ONLY');
    assert.equal(body.coverage.regional,'EXPLICIT_NATIONAL_OR_PROVINCE_SCOPE_ONLY');
    assert.match(body.coverage.statement,/Brak geometrii/);
-   assert.deepEqual(body.nearbyEvents.map((r:any)=>r.event.id),['around-fixture-near']);
+   assert.deepEqual(body.nearbyEvents.map((r:any)=>r.event.id),['around-fixture-near','around-fixture-rso-near']);
+   assert.equal(body.nearbyEvents[1].event.verification,'UNVERIFIED');
+   assert.equal(body.nearbyEvents[1].event.officialWarning,false);
    assert.equal(body.nearbyEvents[0].relevance,'NEARBY');
    assert.ok(body.nearbyEvents[0].distanceMeters>=0&&body.nearbyEvents[0].distanceMeters<1000);
    assert.deepEqual(body.regionalEvents.map((r:any)=>r.event.id),['around-fixture-regional']);

@@ -114,6 +114,11 @@ bool mapEventIsLive(SafetyEvent event, DateTime now) {
       (validTo == null || validTo.isAfter(now));
 }
 
+bool mapRsoNoticeIsLive(SafetyEvent event, DateTime now) =>
+    event.data['messageContext'] == 'UNKNOWN' &&
+    event.isRso &&
+    mapEventIsLive(event, now);
+
 List<SafetyEvent> mergeMapRsoNotices(
   List<SafetyEvent> overview,
   Iterable<SafetyEvent> snapshotEvents,
@@ -123,11 +128,7 @@ List<SafetyEvent> mergeMapRsoNotices(
   return [
     ...overview,
     for (final event in snapshotEvents)
-      if (event.data['messageContext'] == 'UNKNOWN' &&
-          event.sources.any((source) => source['id'] == 'RSO') &&
-          mapEventIsLive(event, now) &&
-          ids.add(event.id))
-        event,
+      if (mapRsoNoticeIsLive(event, now) && ids.add(event.id)) event,
   ];
 }
 

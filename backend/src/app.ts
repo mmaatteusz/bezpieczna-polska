@@ -12,7 +12,7 @@ import {securityLevelStatus} from './security-level.js';
 import Fastify from 'fastify';import rateLimit from '@fastify/rate-limit';import {timingSafeEqual} from 'node:crypto';import {z} from 'zod';
 import {APP_VERSION,type AppEnv} from './config.js';
 import {assertSchema} from './migrate.js';
-import {computeStatus,eventSchema,REGIONS,sourceHealth,publicSourceHealth} from './domain.js';import {Store} from './store.js';import {initializeSources,ingest,ingestUkraineLive,fetchPublic} from './adapters.js';import {prepareOperatorShelterSnapshot,parseShelterResource,SHELTER_RESOURCE} from './shelter-adapter.js';
+import {computeStatus,eventSchema,isDatedRsoNotice,REGIONS,sourceHealth,publicSourceHealth} from './domain.js';import {Store} from './store.js';import {initializeSources,ingest,ingestUkraineLive,fetchPublic} from './adapters.js';import {prepareOperatorShelterSnapshot,parseShelterResource,SHELTER_RESOURCE} from './shelter-adapter.js';
 export async function buildApp(store:Store,adminToken?:string,push?:PushService,config:{stage?:AppEnv;buildSha?:string;trustProxy?:boolean;liveFlights?:ReturnType<typeof createFlightradar24>}={}){
  const production=config.stage==='production';
  const app=Fastify({logger:production?{redact:{paths:['req.headers.authorization','req.headers.cookie','*.token','*.secret'],censor:'[redacted]'}}:false,disableRequestLogging:true,trustProxy:config.trustProxy??false,bodyLimit:128*1024,requestTimeout:30000,connectionTimeout:10000,keepAliveTimeout:5000});
@@ -49,8 +49,7 @@ export async function buildApp(store:Store,adminToken?:string,push?:PushService,
    // the Polish map while the official area overlay keeps its stricter rules.
    const active=(await reader.events({activeOnly:true})).filter(e=>
     !isUa(e)&&!e.securityLevel&&!e.isDemo&&
-    (e.messageContext==='ACTUAL'||(mode==='overview'&&e.messageContext==='UNKNOWN'&&
-     e.validTo&&e.sources.some(source=>source.id==='RSO')))&&
+    (e.messageContext==='ACTUAL'||(mode==='overview'&&isDatedRsoNotice(e)))&&
     e.verification!=='REFUTED'&&(!e.validFrom||Date.parse(e.validFrom)<=ms)&&
     (!e.validTo||Date.parse(e.validTo)>ms)
    );
