@@ -17,7 +17,7 @@ Bezpieczna Polska zbiera komunikaty z oficjalnych źródeł, pokazuje ich zasię
 
 ## Stan projektu i pobieranie
 
-Aktualny kod rozwojowy: **1.0.1** (`build 85`).
+Aktualny kod rozwojowy: **1.0.2** (`build 86`).
 
 **Android jest priorytetem.** Publikacja w Google Play pozostaje w przygotowaniu. Kod i konfiguracja iOS znajdują się w repozytorium, lecz iOS nie jest obecnie celem wydania.
 
@@ -32,7 +32,7 @@ APK pobieraj z [GitHub Releases](https://github.com/mmaatteusz/bezpieczna-polska
 
 Workflow `Auto bump prerelease on main` obsługuje numerację prerelease i uruchamia build testowego APK. Samo podbicie wersji nie oznacza publikacji w sklepie ani wdrożenia backendu. Więcej: [kanały Android, podpisy i wydania](docs/PRODUCTION_RUNBOOK.md).
 
-**Wydanie 1.0.1** porządkuje przeglądanie alertów według województwa i grupuje powtarzające się ostrzeżenia. Podpisane APK i AAB są publikowane po kontroli produkcyjnego API. [Informacje o wydaniu](docs/releases/1.0.1.md).
+**Wydanie 1.0.2** dodaje kompas na mapach, upraszcza dostęp do Flightradar24 i poprawia skrót do alertów krajowych. [Informacje o wydaniu](docs/releases/1.0.2.md).
 
 Workflow [Publish Android beta](.github/workflows/beta-release.yml) dla commita oznaczonego `[release-beta]` czeka na pełną regresję i kontrolę infrastruktury, wdraża jego dokładny SHA na Oracle, a następnie publikuje prerelease z przetestowanym APK ARM64 i sumą SHA-256. APK zawiera konfigurację Firebase. Backend przed wysyłką ponownie sprawdza preferencje urządzenia; zakończenie alarmu UkraineAlarm wywnioskowane tylko ze zniknięcia z feedu nie powoduje push (pozostaje w historii).
 

@@ -56,6 +56,7 @@ class DashboardScreen extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final VoidCallback onChooseLocality;
   final VoidCallback onOpenAlerts;
+  final VoidCallback? onOpenNationalAlerts;
   final VoidCallback? onOpenMap;
   final VoidCallback onOpenSecurityLevels;
   final void Function(SafetyEvent) onOpenEvent;
@@ -76,6 +77,7 @@ class DashboardScreen extends StatelessWidget {
     required this.onRefresh,
     required this.onChooseLocality,
     required this.onOpenAlerts,
+    this.onOpenNationalAlerts,
     this.onOpenMap,
     required this.onOpenSecurityLevels,
     required this.onOpenEvent,
@@ -257,7 +259,7 @@ class DashboardScreen extends StatelessWidget {
         status: national,
         fresh: nationalFresh,
         saved: !online && offlinePackage != null,
-        onTap: onOpenAlerts,
+        onTap: onOpenNationalAlerts ?? onOpenAlerts,
       ),
     );
 

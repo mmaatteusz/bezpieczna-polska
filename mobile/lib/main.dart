@@ -296,6 +296,8 @@ class Home extends StatefulWidget {
 
 class _HomeState extends State<Home> with WidgetsBindingObserver {
   int page = 0, generation = 0;
+  int _alertsViewRevision = 0;
+  bool _openAlertsNationwide = false;
   final Set<int> visitedPages = <int>{0};
   bool online = false, loading = false, backgroundSync = false;
   late String region;
@@ -904,8 +906,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final displayed = nationwide ?? snapshot;
     final alertsOnline = usingLocalSnapshot ? online : nationalOnline;
     return AlertsScreen(
+      key: ValueKey(_alertsViewRevision),
       events: displayed?.alertEvents ?? const [],
-      initialRegion: widget.repository.alertsRegion,
+      initialRegion: _openAlertsNationwide
+          ? 'PL'
+          : widget.repository.alertsRegion,
       onRegionSelected: widget.repository.setAlertsRegion,
       scopeLabel: nationwide == null ? regions[displayed?.region] : null,
       checking:
@@ -948,6 +953,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             onChooseLocality: chooseLocality,
             onOpenMap: () => _selectPage(1),
             onOpenAlerts: () => _selectPage(2),
+            onOpenNationalAlerts: () => _selectPage(2, nationwide: true),
             onOpenSecurityLevels: openSecurityLevels,
             onOpenEvent: details,
             readRevisions: seen,
@@ -988,9 +994,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     ),
   );
 
-  void _selectPage(int index) {
-    if (index == page && visitedPages.contains(index)) return;
+  void _selectPage(int index, {bool nationwide = false}) {
+    final resetAlertsView = index == 2 && (nationwide || _openAlertsNationwide);
+    if (index == page && visitedPages.contains(index) && !resetAlertsView) {
+      return;
+    }
     setState(() {
+      if (resetAlertsView) {
+        _openAlertsNationwide = nationwide;
+        _alertsViewRevision++;
+      }
       visitedPages.add(index);
       page = index;
     });
