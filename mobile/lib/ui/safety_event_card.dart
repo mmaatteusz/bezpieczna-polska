@@ -344,13 +344,26 @@ class SafetyEventCard extends StatelessWidget {
       event.provenance == 'ŹRÓDŁO OFICJALNE' ? 'OFICJALNE' : event.provenance;
 
   String _areaLabel() {
+    final location = event.data['locationText']?.toString().trim();
+    if (compact &&
+        groupedCount == 1 &&
+        location != null &&
+        location.isNotEmpty &&
+        _normalizedEventText(location) != _normalizedEventText(event.title)) {
+      return location;
+    }
     final areas = areaOverride ?? event.areas;
     return areas.isEmpty
         ? 'Obszar nieustalony'
         : areas.map((r) => regions[r] ?? r).join(', ');
   }
 
-  Widget _metadata(BuildContext context, IconData icon, String value) {
+  Widget _metadata(
+    BuildContext context,
+    IconData icon,
+    String value, {
+    int? maxLines,
+  }) {
     final theme = Theme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
     return Row(
@@ -361,11 +374,25 @@ class SafetyEventCard extends StatelessWidget {
         Expanded(
           child: Text(
             value,
+            maxLines: maxLines,
+            overflow: maxLines == null ? null : TextOverflow.ellipsis,
             style: theme.textTheme.bodySmall?.copyWith(color: color),
           ),
         ),
       ],
     );
+  }
+
+  String _timeLabel() {
+    final label = safetyEventTimeLabel(event);
+    final start = event.data['validFrom']?.toString();
+    final from = DateTime.tryParse(start ?? '');
+    if (from == null ||
+        !from.isAfter(DateTime.now()) ||
+        safetyEventIsHistorical(event)) {
+      return label;
+    }
+    return 'Od ${stamp(start)} · $label';
   }
 
   Widget _buildCard(BuildContext context) {
@@ -382,9 +409,15 @@ class SafetyEventCard extends StatelessWidget {
         ? event.instructions.firstOrNull
         : null;
     final labels = [
-      originLabel,
-      verificationLabel,
-      event.badge,
+      if (!compact) ...[originLabel, verificationLabel, event.badge],
+      if (compact &&
+          (event.data['verification'] == 'REFUTED' ||
+              event.data['lifecycle'] == 'SCHEDULED' ||
+              const {
+                'EXERCISE',
+                'TEST',
+              }.contains(event.data['messageContext'])))
+        event.badge,
       if (groupedCount > 1) 'Komunikaty w grupie: $groupedCount',
       if (sourceCount > 1) 'Niezależne źródła: $sourceCount',
       if (event.hasConflictingReports) 'Różnice w komunikatach',
@@ -425,35 +458,44 @@ class SafetyEventCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 5),
                 Text(event.title, style: text.titleLarge),
-                const SizedBox(height: 5),
-                Text(
-                  event.description,
-                  maxLines: compact ? 2 : 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: text.bodyMedium,
+                if (!compact) ...[
+                  const SizedBox(height: 5),
+                  Text(
+                    event.description,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: text.bodyMedium,
+                  ),
+                ],
+                const SizedBox(height: 8),
+                _metadata(
+                  context,
+                  Icons.place_outlined,
+                  _areaLabel(),
+                  maxLines: compact ? 2 : null,
                 ),
+                const SizedBox(height: 4),
+                _metadata(context, Icons.schedule, _timeLabel()),
                 if (instruction != null) ...[
                   const SizedBox(height: 10),
                   _metadata(context, Icons.arrow_forward_rounded, instruction),
                 ],
-                const SizedBox(height: 12),
-                _metadata(context, Icons.place_outlined, _areaLabel()),
-                const SizedBox(height: 4),
-                _metadata(context, Icons.schedule, safetyEventTimeLabel(event)),
                 const SizedBox(height: 4),
                 _metadata(
                   context,
                   Icons.feed_outlined,
                   safetySourceLabel(event),
                 ),
-                const SizedBox(height: 10),
-                Text(
-                  labels.join(' · '),
-                  style: text.labelSmall?.copyWith(
-                    color: scheme.onSurfaceVariant,
-                    height: 1.35,
+                if (labels.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    labels.join(' · '),
+                    style: text.labelSmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      height: 1.35,
+                    ),
                   ),
-                ),
+                ],
               ],
             ),
           ),

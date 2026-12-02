@@ -136,8 +136,12 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
   testWidgets(
-    'Alerts shows nationwide dated RSO notices with local Home data',
+    'Alerts selects and remembers an area independently of the Home region',
     (tester) async {
+      tester.view.physicalSize = const Size(390, 1050);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       SharedPreferences.setMockInitialValues({});
       final prefs = await SharedPreferences.getInstance();
       final liveNotice = warning(
@@ -159,6 +163,18 @@ void main() {
         regions: ['14'],
       );
       exercise.data['messageContext'] = 'UNKNOWN';
+      final nationalWarning = warning(
+        id: 'nationwide',
+        title: 'Komunikat ogólnopolski',
+        validTo: '2099-12-01T18:00:00Z',
+        regions: ['PL'],
+      );
+      final multiRegion = warning(
+        id: 'across-regions',
+        title: 'Komunikat dla Mazowsza i Pomorza',
+        validTo: '2099-12-01T18:00:00Z',
+        regions: ['14', '22'],
+      );
       final repo = DataRepository(
         prefs,
         buildApi: 'https://test.example',
@@ -171,7 +187,12 @@ void main() {
           return response({
             ...data(region: requestedRegion),
             if (requestedRegion == 'PL')
-              'events': [liveNotice.data, exercise.data],
+              'events': [
+                liveNotice.data,
+                exercise.data,
+                nationalWarning.data,
+                multiRegion.data,
+              ],
           });
         }),
       );
@@ -190,13 +211,43 @@ void main() {
 
       await tester.tap(find.text('Alerty').last);
       await tester.pumpAndSettle();
-      expect(find.text('Cała Polska · Aktywne'), findsOneWidget);
+      expect(find.text('Wybierz województwo'), findsOneWidget);
+      expect(find.text('Komunikat z Mazowsza'), findsNothing);
+      final mazowieckie = find.byKey(const ValueKey('alerts-pick-14'));
+      await tester.ensureVisible(mazowieckie);
+      await tester.tap(mazowieckie);
+      await tester.pumpAndSettle();
+      expect(find.text('Aktywne'), findsOneWidget);
       expect(
         find.text('Aktualność części źródeł niepotwierdzona'),
         findsOneWidget,
       );
       expect(find.text('Komunikat z Mazowsza'), findsOneWidget);
       expect(find.text('Ćwiczenia syren w Mazowieckiem'), findsNothing);
+      expect(find.text('Komunikat ogólnopolski'), findsOneWidget);
+      expect(find.text('Komunikat dla Mazowsza i Pomorza'), findsOneWidget);
+      expect(repo.alertsRegion, '14');
+      expect(repo.region, '04');
+
+      await tester.tap(find.byKey(const ValueKey('alerts-change-region')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('alerts-pick-04')));
+      await tester.pumpAndSettle();
+      expect(find.text('Komunikat ogólnopolski'), findsOneWidget);
+      expect(find.text('Komunikat z Mazowsza'), findsNothing);
+      expect(find.text('Komunikat dla Mazowsza i Pomorza'), findsNothing);
+      expect(repo.alertsRegion, '04');
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpWidget(SafetyApp(repository: repo));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Alerty').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Wybierz województwo'), findsNothing);
+      expect(
+        find.widgetWithText(OutlinedButton, 'Kujawsko-pomorskie'),
+        findsOneWidget,
+      );
       await tester.pumpWidget(const SizedBox());
     },
   );

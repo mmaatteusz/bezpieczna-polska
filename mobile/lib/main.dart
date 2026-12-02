@@ -905,7 +905,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final alertsOnline = usingLocalSnapshot ? online : nationalOnline;
     return AlertsScreen(
       events: displayed?.alertEvents ?? const [],
-      scopeLabel: regions[displayed?.region ?? 'PL'],
+      initialRegion: widget.repository.alertsRegion,
+      onRegionSelected: widget.repository.setAlertsRegion,
+      scopeLabel: nationwide == null ? regions[displayed?.region] : null,
       checking:
           (usingLocalSnapshot ? loading : nationalLoading) &&
           nationwide == null,
