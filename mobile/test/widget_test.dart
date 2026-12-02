@@ -288,9 +288,27 @@ void main() {
     await tester.tap(find.text('Polska'));
     await tester.pumpAndSettle();
     expect(find.text('Alerty'), findsWidgets);
+    expect(find.widgetWithText(OutlinedButton, 'Cała Polska'), findsOneWidget);
+    expect(find.text('Wybierz województwo'), findsNothing);
     await tester.tap(find.text('Start').last);
     await tester.pumpAndSettle();
 
+    await tester.tap(find.text('Alerty').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Wybierz województwo'), findsOneWidget);
+    await tester.tap(find.text('Kujawsko-pomorskie'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start').last);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Polska'));
+    await tester.tap(find.text('Polska'));
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(OutlinedButton, 'Cała Polska'), findsOneWidget);
+    expect(r.alertsRegion, '04');
+    await tester.tap(find.text('Start').last);
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Otwórz mapę'));
     await tester.tap(find.text('Otwórz mapę'));
     await tester.pumpAndSettle();
     expect(find.byType(MapLibreMap), findsOneWidget);
