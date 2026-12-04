@@ -99,6 +99,52 @@ void main() {
       isFalse,
     );
   });
+  testWidgets('Start shows progress until the situation check finishes', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    final saved = snapshot(now.subtract(const Duration(hours: 1)));
+    Future<void> show({
+      required bool loading,
+      required bool online,
+      AroundResult? localityAround,
+    }) => tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DashboardScreen(
+            snapshot: saved,
+            events: const [],
+            localityAround: localityAround,
+            offlinePackage: null,
+            online: online,
+            loading: loading,
+            backgroundSync: true,
+            region: '04',
+            localityLabel: 'Bydgoszcz',
+            error: null,
+            onRefresh: () async {},
+            onChooseLocality: () {},
+            onOpenAlerts: () {},
+            onOpenSecurityLevels: () {},
+            onOpenEvent: (_) {},
+          ),
+        ),
+      ),
+    );
+
+    await show(loading: true, online: false);
+    expect(find.text('SPRAWDZAMY SYTUACJĘ'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('BRAK ŚWIEŻEJ OCENY'), findsNothing);
+
+    await show(loading: false, online: false);
+    expect(find.text('BRAK ŚWIEŻEJ OCENY'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+
+    await show(loading: true, online: true, localityAround: around(now));
+    expect(find.text('BRAK KOMUNIKATÓW W DOSTĘPNYCH DANYCH'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
   testWidgets('periodic Start refresh fetches locality again', (tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     SharedPreferences.setMockInitialValues({});
