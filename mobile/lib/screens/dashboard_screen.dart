@@ -85,8 +85,9 @@ class DashboardScreen extends StatelessWidget {
   });
 
   String _freshnessLabel(DateTime now) {
+    if (loading) return 'Aktualizacja…';
     if (!online && snapshot != null) return 'Ostatni zapis';
-    if (loading || backgroundSync) return 'Aktualizacja…';
+    if (backgroundSync) return 'Aktualizacja…';
     if (!online) return 'Dane bieżące niedostępne';
     if (snapshot == null) return 'Łączenie…';
     if (!dashboardSourcesFresh(snapshot, region, now)) {
@@ -258,6 +259,7 @@ class DashboardScreen extends StatelessWidget {
         scope: 'Polska',
         status: national,
         fresh: nationalFresh,
+        checking: loading && !nationalFresh,
         saved: !online && offlinePackage != null,
         onTap: onOpenNationalAlerts ?? onOpenAlerts,
       ),
@@ -302,6 +304,7 @@ class DashboardScreen extends StatelessWidget {
                       _StatusBand(
                         status: local,
                         fresh: localFresh,
+                        checking: loading && !localFresh,
                         saved: false,
                         onTap: scrollToThreats,
                       ),
@@ -345,7 +348,7 @@ class DashboardScreen extends StatelessWidget {
                 const SizedBox(height: 10),
                 _InfoBanner(
                   icon: Icons.offline_pin_outlined,
-                  text: offlinePackage != null
+                  text: offlinePackage != null && !loading
                       ? 'Tryb offline: ostatnie zapisane dane. Mogły pojawić się nowsze ostrzeżenia.'
                       : 'Wyświetlasz ostatnie zapisane dane. Mogły pojawić się nowsze ostrzeżenia.',
                 ),
@@ -580,6 +583,7 @@ class _StatusBand extends StatelessWidget {
   final String? scope;
   final dynamic status;
   final bool fresh;
+  final bool checking;
   final bool saved;
   final VoidCallback onTap;
 
@@ -587,6 +591,7 @@ class _StatusBand extends StatelessWidget {
     this.scope,
     required this.status,
     required this.fresh,
+    required this.checking,
     required this.saved,
     required this.onTap,
   });
@@ -602,6 +607,12 @@ class _StatusBand extends StatelessWidget {
       Color fill,
       Color accent,
     ) = switch (level) {
+      _ when checking => (
+        'SPRAWDZAMY SYTUACJĘ',
+        Icons.sync_rounded,
+        scheme.surfaceContainerHigh,
+        scheme.onSurface,
+      ),
       'ACTIVE_DANGER' => (
         'POWAŻNE ZAGROŻENIE',
         Icons.report_rounded,
@@ -642,7 +653,9 @@ class _StatusBand extends StatelessWidget {
     final sourceDetail = status is Map
         ? status['displayText']?.toString()
         : null;
-    final detail = fresh
+    final detail = checking
+        ? 'Pobieramy najnowsze dane o ostrzeżeniach.'
+        : fresh
         ? sourceDetail ?? 'Brak dodatkowych informacji'
         : saved && sourceDetail != null
         ? 'Ostatnia zapisana ocena: $sourceDetail'
@@ -655,7 +668,16 @@ class _StatusBand extends StatelessWidget {
           padding: const EdgeInsets.fromLTRB(15, 12, 12, 12),
           child: Row(
             children: [
-              Icon(icon, size: 24, color: accent),
+              if (checking && !MediaQuery.disableAnimationsOf(context))
+                SizedBox.square(
+                  dimension: 24,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: accent,
+                  ),
+                )
+              else
+                Icon(icon, size: 24, color: accent),
               const SizedBox(width: 11),
               Expanded(
                 child: Column(
@@ -668,11 +690,14 @@ class _StatusBand extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                     ],
-                    Text(
-                      word,
-                      style: text.titleSmall?.copyWith(
-                        color: accent,
-                        fontWeight: FontWeight.w800,
+                    Semantics(
+                      liveRegion: checking,
+                      child: Text(
+                        word,
+                        style: text.titleSmall?.copyWith(
+                          color: accent,
+                          fontWeight: FontWeight.w800,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 2),
