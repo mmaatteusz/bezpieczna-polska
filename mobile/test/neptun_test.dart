@@ -346,7 +346,10 @@ void main() {
   test('NEPTUN cluster tap resolves every member once', () {
     final input = fixture(now);
     final threats = input['live']['threats'] as List;
-    threats.add({...threats.first as Map, 'id': 'trk-live-2'});
+    input['live']['threats'] = [
+      ...threats,
+      {...threats.first as Map, 'id': 'trk-live-2'},
+    ];
     final data = NeptunData.parse(input);
     final cluster = {
       'properties': {
