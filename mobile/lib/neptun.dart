@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' show Point;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -775,6 +776,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   bool syncPending = false;
   String? _liveLayerSignature, _historyLayerSignature;
   List<Map<String, dynamic>> _liveMarkers = const [];
+  final _clusterIcons = <int>{};
   bool _hasPulseMarkers = false;
   bool _allowMotion = false;
   bool _writingPulse = false;
@@ -1078,9 +1080,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     if (syncPending) {
       syncPending = false;
       unawaited(syncSources());
-    } else {
-      unawaited(refreshSymbols());
     }
+    unawaited(refreshSymbols());
   }
 
   bool get _canPulse {
@@ -1158,15 +1159,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           : neptunLiveMarkerFeatures(data);
       final liveSignature = jsonEncode(markers);
       if (_liveLayerSignature != liveSignature) {
-        await c.setGeoJsonSource('neptun-live', {
-          'type': 'FeatureCollection',
-          'features': markers,
-        });
-        if (!mounted || controller != c) return;
         _liveLayerSignature = liveSignature;
         _liveMarkers = markers;
-        _hasPulseMarkers = markers.any((m) => m['properties']['pulse'] == true);
-        _updatePulse();
         await refreshSymbols();
       }
       final history = data?.data['map'] ?? emptyNeptunGeoJson;
@@ -1207,39 +1201,90 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     _refreshSymbolsPending = false;
     renderingSymbols = true;
     try {
+      final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+      // Android projects to physical pixels. iOS and web report logical ones.
+      final projectionScale =
+          !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+          ? pixelRatio
+          : 1.0;
+      final markers = _liveMarkers;
       final bounds = await c.getVisibleRegion();
-      if (!mounted || controller != c || cameraMoving) return;
-      final positions = <List<Object>>[];
-      final options = <SymbolOptions>[];
-      for (final feature in _liveMarkers) {
+      if (!mounted || !ready || controller != c || cameraMoving) return;
+      final positions = <LatLng>[];
+      final visible = <Map<String, dynamic>>[];
+      for (final feature in markers) {
         final coordinates = feature['geometry']['coordinates'] as List;
         final position = LatLng(
           (coordinates[1] as num).toDouble(),
           (coordinates[0] as num).toDouble(),
         );
         if (!bounds.contains(position)) continue;
-        final properties = feature['properties'];
-        final type = properties['type'] as String;
-        positions.add([
-          properties['threatId'] as String,
-          type,
-          ...coordinates.cast<num>(),
-        ]);
+        positions.add(position);
+        visible.add(feature);
+      }
+      final projected = positions.isEmpty
+          ? const <Point>[]
+          : await c.toScreenLocationBatch(positions);
+      if (!mounted || !ready || controller != c || cameraMoving) return;
+      final groups = neptunMarkerGroups(projected, projectionScale);
+      final features = <Map<String, dynamic>>[];
+      final options = <SymbolOptions>[];
+      final counts = <int>{};
+      for (final group in groups) {
+        final anchor = visible[group.first];
+        final count = group.length;
+        var image = neptunMapIconId(anchor['properties']['type'] as String);
+        if (count == 1) {
+          features.add(anchor);
+        } else {
+          counts.add(count);
+          image = 'neptun-cluster-$count';
+          features.add({
+            ...anchor,
+            'properties': {
+              // Keep complex attributes portable across native GeoJSON APIs.
+              'clusterMembers': jsonEncode([
+                for (final index in group)
+                  visible[index]['properties']['threatId'],
+              ]),
+            },
+          });
+        }
         options.add(
           SymbolOptions(
-            geometry: position,
-            iconImage: neptunMapIconId(type),
+            geometry: positions[group.first],
+            iconImage: image,
             iconSize: 1,
             iconAnchor: 'center',
           ),
         );
       }
-      final signature = jsonEncode(positions);
+      final signature = jsonEncode(features);
       if (lastSymbolSignature == signature) return;
+      for (final count in counts.difference(_clusterIcons)) {
+        final icon = await neptunIconPng(
+          'cluster',
+          pixelRatio: pixelRatio,
+          count: count,
+        );
+        if (!mounted || !ready || controller != c) return;
+        await c.addImage('neptun-cluster-$count', icon);
+        if (!mounted || !ready || controller != c) return;
+        _clusterIcons.add(count);
+      }
+      if (cameraMoving || !identical(markers, _liveMarkers)) return;
       await c.clearSymbols();
-      if (!mounted || controller != c) return;
+      if (!mounted || !ready || controller != c) return;
       if (options.isNotEmpty) await c.addSymbols(options);
+      if (!mounted || !ready || controller != c) return;
+      await c.setGeoJsonSource('neptun-live', {
+        'type': 'FeatureCollection',
+        'features': features,
+      });
+      if (!mounted || !ready || controller != c) return;
       lastSymbolSignature = signature;
+      _hasPulseMarkers = features.any((m) => m['properties']['pulse'] == true);
+      _updatePulse();
     } catch (error) {
       lastSymbolSignature = null;
       debugPrint('NEPTUN bitmap rendering failed: $error');
@@ -1495,10 +1540,22 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           : await c.queryRenderedFeatures(point, const [
               'neptun-live-hit-points',
             ], null);
-      if (!mounted) return;
+      if (!mounted || controller != c) return;
       final candidates = <String, Map<String, dynamic>>{};
       if (data != null) {
         for (final feature in features.whereType<Map>()) {
+          final properties = feature['properties'];
+          if (properties is Map && properties['clusterMembers'] is String) {
+            final ids =
+                (jsonDecode(properties['clusterMembers'] as String) as List)
+                    .toSet();
+            for (final item in data.liveThreats) {
+              if (ids.contains(item['id'])) {
+                candidates[item['id'] as String] = item;
+              }
+            }
+            continue;
+          }
           final item = neptunThreatForFeature(data, feature);
           if (item != null) candidates[item['id'] as String] = item;
         }
@@ -1891,6 +1948,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     _historyLayerSignature = null;
     _historyReplayRevision++;
     _liveMarkers = const [];
+    _clusterIcons.clear();
     _hasPulseMarkers = false;
     lastSymbolSignature = null;
     try {
@@ -1960,13 +2018,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       );
       await c.addSource(
         'neptun-live',
-        GeojsonSourceProperties(
-          // Populate only after images and symbol layers have been registered.
-          data: {'type': 'FeatureCollection', 'features': []},
-          // Keep the type of each live entry visible even at country scale.
-          // Nearby entries may overlap; tapping them opens the entry picker.
-          cluster: false,
-        ),
+        const GeojsonSourceProperties(data: emptyNeptunGeoJson),
       );
       await _registerNeptunMapIcons(c, pixelRatio);
       await c.addCircleLayer(
@@ -1988,8 +2040,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           circleOpacity: 0.001,
         ),
       );
-      // Bitmap annotations retain a fixed screen size at every zoom and do not
-      // disappear through collision placement. No remote glyphs are required.
+      // Entries and count badges are spaced before their bitmaps are placed.
       await c.setSymbolIconAllowOverlap(true);
       await c.setSymbolIconIgnorePlacement(true);
       if (!mounted || controller != c) return;

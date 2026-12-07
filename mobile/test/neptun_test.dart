@@ -1,9 +1,11 @@
 import 'dart:io';
 import 'dart:convert';
+import 'dart:math' show Point;
 import 'dart:ui' as ui;
 
 import 'package:bezpieczna_polska/model.dart';
 import 'package:bezpieczna_polska/neptun.dart';
+import 'package:bezpieczna_polska/neptun_markers.dart' show neptunMarkerGroups;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -234,6 +236,21 @@ void main() {
       expect(feature['geometry'], markers.single['geometry']);
       expect(feature['properties']['pulse'], isFalse);
     }
+  });
+
+  test('NEPTUN merges overlapping icons at either screen density', () {
+    const positions = [Point(0, 0), Point(0, 0), Point(40, 0), Point(80, 0)];
+    const grouped = [
+      [0, 1, 2],
+      [3],
+    ];
+    expect(neptunMarkerGroups(positions, 1), grouped);
+    expect(neptunMarkerGroups([for (final p in positions) p * 3], 3), grouped);
+    expect(neptunMarkerGroups([for (final p in positions) p * 2], 1), [
+      [0, 1],
+      [2],
+      [3],
+    ]);
   });
 
   test('NEPTUN pulse expands and fades within a fixed ring', () {

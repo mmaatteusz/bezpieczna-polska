@@ -4,10 +4,12 @@ import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {generateKeyPairSync} from 'node:crypto';
+import {DateTime} from 'luxon';
 import {buildApp} from '../src/app.js';
 import {eventSchema,computeStatus,type Event} from '../src/domain.js';
 import {neptunTrackSchema} from '../src/neptun.js';
-import {FcmProvider,PushService,type PushMessage,type PushProvider,type PushSendResult,type PushPlatform} from '../src/push.js';
+import {FcmProvider,PushService,queuePushChanges,type PushMessage,type PushProvider,type PushSendResult,type PushPlatform} from '../src/push.js';
+import {parseRcbArticle} from '../src/rcb-adapter.js';
 import {openDb,Store,type Db} from '../src/store.js';
 
 const key=Buffer.alloc(32,7);
@@ -324,10 +326,116 @@ test('watched locations use current saved points only and do not invent geometry
   const prefs=basePreferences({criticalPoland:false,regionAlerts:false,locations:[{id:'loc-1',label:'Dom',latitude:53.12,longitude:18.01,radiusKm:10,regionId:null}]});
   await push.register(registerBody(deviceA,undefined as never,{preferences:prefs}),secret,now);
   await store.put(event('near',{severity:'HIGH',latitude:53.123,longitude:18.008,geometry:null,areaPrecision:'EXACT'}));
+  await store.put(event('outside-10km',{severity:'HIGH',latitude:53.25,longitude:18.01,geometry:null,areaPrecision:'EXACT'}));
   await store.put(event('far-same-region',{severity:'HIGH',latitude:54.35,longitude:18.65,geometry:null,areaPrecision:'EXACT'}));
   await store.put(event('unknown',{severity:'HIGH',latitude:null,longitude:null,geometry:null,areaPrecision:'UNKNOWN',regions:['06']}));
   const rows=await outbox(db);assert.equal(rows.length,1);assert.equal(rows[0].category,'WATCHED_LOCATIONS');
   const stored=JSON.parse(String((await device(db)).preferences));assert.equal(stored.locations.length,1);assert.equal('history' in stored,false);
+ }finally{await db.close();}
+});
+
+test('watched radius reaches the edge of a polygon and accepts events across a regional boundary',async()=>{
+ const {db,store,push}=await setup();
+ const prefs=basePreferences({criticalPoland:false,regionAlerts:false,locations:[
+  {id:'loc-1',label:'Dom',latitude:53.12,longitude:18.01,radiusKm:10,regionId:'04'},
+ ]});
+ const area=(south:number):Event['geometry']=>({type:'Polygon',coordinates:[
+  [[18,south],[18.1,south],[18.1,south+0.3],[18,south+0.3],[18,south]],
+ ]});
+ try{
+  await push.register(registerBody(deviceA,undefined,{preferences:prefs}),secret,now);
+  const point=event('point-14km',{severity:'HIGH',latitude:53.25,longitude:18.01,areaPrecision:'EXACT',regions:['22']});
+  await store.put(point);
+  await store.put(event('near-edge',{severity:'HIGH',geometry:area(53.18),areaPrecision:'EXACT',regions:['22']}));
+  await store.put(event('far-edge',{severity:'HIGH',geometry:area(53.25),areaPrecision:'EXACT',regions:['04']}));
+  await store.put(event('county-without-geometry',{severity:'HIGH',areaPrecision:'PROVINCE_SUBSET'}));
+  assert.deepEqual((await outbox(db)).map(row=>row.event_id),['push-fixture-near-edge']);
+  await push.preferences(deviceA,{...prefs,locations:[{...prefs.locations[0],radiusKm:20}]},secret,now);
+  await store.put({...point,id:'push-fixture-point-in-20km'});
+  const queued=(await outbox(db)).map(row=>row.event_id);
+  assert.equal(queued.length,2);
+  assert.ok(queued.includes('push-fixture-point-in-20km'));
+ }finally{await db.close();}
+});
+
+test('active RSO warnings use the selected province and ordinary reports require a watched radius',async()=>{
+ const {db,store,push,provider}=await setup();
+ const prefs=basePreferences({locations:[
+  {id:'loc-1',label:'Dom',latitude:53.12,longitude:18.01,radiusKm:10,regionId:'04'},
+ ]});
+ const rso:Partial<Event>={
+  sources:[{id:'RSO',name:'WCZK - Regionalny System Ostrzegania',url:'https://komunikaty.tvp.pl/',tier:1}],
+  messageContext:'UNKNOWN',verification:'UNVERIFIED',officialWarning:false,severity:'HIGH',areaPrecision:'UNKNOWN',
+ };
+ try{
+  await push.register(registerBody(deviceA,undefined,{preferences:prefs}),secret,now);
+  await store.put(event('rso-high',{...rso,title:'Ostrzeżenie o marznących opadach'}));
+  await store.put(event('rso-near',{...rso,title:'Zamknięta droga',severity:'NORMAL',latitude:53.15,longitude:18.01,regions:['22']}));
+  await store.put(event('rso-far',{...rso,severity:'NORMAL',latitude:53.3,longitude:18.01}));
+  await store.put(event('rso-no-point',{...rso,severity:'NORMAL'}));
+  await store.put(event('rso-training',{...rso,title:'Ćwiczenia służb'}));
+  await store.put(event('rso-without-expiry',{...rso,validTo:null}));
+  await store.put(event('rso-relayed-rcb',{...rso,title:'Alert RCB - ostrzeżenie'}));
+  await push.dispatchDue(now);
+  const rows=(await outbox(db)).map(row=>[row.event_id,row.category,row.state]).sort();
+  assert.deepEqual(rows,[
+   ['push-fixture-rso-high','REGION_PL','ACCEPTED'],
+   ['push-fixture-rso-near','WATCHED_LOCATIONS','ACCEPTED'],
+  ]);
+  assert.ok(provider.sent.every(sent=>sent.title.startsWith('Komunikat RSO:')));
+ }finally{await db.close();}
+});
+
+test('an RCB publication with no official validity time is sent once through the regional queue',async t=>{
+ const rcbNow=new Date('2026-12-07T10:15:00Z');
+ t.mock.timers.enable({apis:['Date'],now:rcbNow});
+ const {db,store,push,provider}=await setup();
+ const localNow=DateTime.fromJSDate(rcbNow,{zone:'Europe/Warsaw'});
+ const html=`<article><h2>Alert RCB - ostrzeżenie o skażeniu wody</h2>
+  <div class="event-date">${localNow.toFormat('dd.MM.yyyy')}</div>
+  <div class="editor-content"><p>Uwaga! Nie używaj wody z wodociągu.</p>
+  <p>Alert RCB został wysłany do odbiorców na terenie powiatu bydgoskiego (woj. kujawsko-pomorskie).</p></div></article>`;
+ try{
+  await push.register(registerBody(deviceA),secret,rcbNow);
+  await push.register(registerBody(deviceB,undefined,{preferences:basePreferences({regionId:'22'})}),secret,rcbNow);
+  const alert=parseRcbArticle(html,'https://www.gov.pl/web/rcb/alert-rcb-test-fixture',localNow.toJSDate());
+  assert.equal(alert.lifecycle,'UNKNOWN');
+  assert.equal(alert.validTo,null);
+  assert.equal(await store.put(alert),true);
+  assert.equal(await store.put(alert),false);
+  await push.dispatchDue(rcbNow);
+  const [delivery,...remaining]=await outbox(db);
+  assert.deepEqual(remaining,[]);
+  assert.equal(delivery.state,'ACCEPTED');
+  assert.equal(delivery.device_id,deviceA);
+  assert.equal(delivery.category,'REGION_PL');
+  const [sent]=provider.sent;
+  assert.match(sent.title,/^Opublikowano: Alert RCB/);
+  assert.match(sent.message.body,/części województwa/);
+  assert.equal(sent.message.data.eventId,alert.id);
+  assert.equal(sent.message.androidChannelId,'bp_alerts_warning');
+  assert.equal((await store.get(alert.id))?.validTo,null);
+ }finally{await db.close();}
+});
+
+test('date-only RCB dispatch is limited to the Warsaw publication date and confirmed recipient areas',async()=>{
+ const {db,push}=await setup();
+ const shortlyBeforeMidnight=new Date('2026-12-07T22:55:00Z');
+ const fresh={lifecycle:'UNKNOWN',publicationDate:'2026-12-07',publishedAt:null,validFrom:null,validTo:null,severity:'NORMAL'} as const;
+ try{
+  await push.register(registerBody(deviceA),secret,shortlyBeforeMidnight);
+  const events=[
+   event('rcb-yesterday',{...fresh,publicationDate:'2026-12-06'}),
+   event('rcb-tomorrow',{...fresh,publicationDate:'2026-12-08'}),
+   event('rcb-exercise',{...fresh,messageContext:'EXERCISE'}),
+   event('rcb-cancelled',{...fresh,lifecycle:'CANCELLED',officialWarning:false}),
+   event('rcb-unknown-area',{...fresh,regions:[],geographicScope:'UNKNOWN',areaPrecision:'UNKNOWN'}),
+   event('rcb-national',{...fresh,regions:['PL'],geographicScope:'NATIONAL',areaPrecision:'COUNTRY'}),
+  ];
+  await queuePushChanges(db,events.map(current=>({previous:null,current})),events,[],shortlyBeforeMidnight);
+  const rows=await outbox(db);
+  assert.deepEqual(rows.map(row=>row.event_id),['push-fixture-rcb-national']);
+  assert.equal(JSON.parse(String(rows[0].payload)).expiresAt,'2026-12-07T23:00:00.000Z');
  }finally{await db.close();}
 });
 
