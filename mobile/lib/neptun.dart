@@ -777,6 +777,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   String? _liveLayerSignature, _historyLayerSignature;
   List<Map<String, dynamic>> _liveMarkers = const [];
   final _clusterIcons = <int>{};
+  bool _hasGroupedMarkers = false;
   bool _hasPulseMarkers = false;
   bool _allowMotion = false;
   bool _writingPulse = false;
@@ -1283,6 +1284,10 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       });
       if (!mounted || !ready || controller != c) return;
       lastSymbolSignature = signature;
+      final hasGroups = counts.isNotEmpty;
+      if (_hasGroupedMarkers != hasGroups) {
+        setState(() => _hasGroupedMarkers = hasGroups);
+      }
       _hasPulseMarkers = features.any((m) => m['properties']['pulse'] == true);
       _updatePulse();
     } catch (error) {
@@ -1949,6 +1954,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     _historyReplayRevision++;
     _liveMarkers = const [];
     _clusterIcons.clear();
+    if (_hasGroupedMarkers) setState(() => _hasGroupedMarkers = false);
     _hasPulseMarkers = false;
     lastSymbolSignature = null;
     try {
@@ -2036,7 +2042,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         'neptun-live-hit-points',
         const CircleLayerProperties(
           circleColor: '#000000',
-          circleRadius: 22,
+          circleRadius: neptunMarkerHitRadius,
           circleOpacity: 0.001,
         ),
       );
@@ -2121,6 +2127,14 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           ),
         ),
       ),
+      if (_hasGroupedMarkers)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
+            'Stuknij licznik na mapie, aby zobaczyć wpisy w grupie.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
       Align(
         alignment: Alignment.centerRight,
         child: TextButton.icon(

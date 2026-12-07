@@ -29,11 +29,13 @@ Color neptunMarkerAccent(String type) => switch (type) {
   _ => const Color(0xffa7b9c8),
 };
 
-/// Keep each group anchored to an existing marker, with enough space
-/// between anchors for both icons and animation rings.
+const neptunMarkerHitRadius = 18.0;
+
+/// Keep grouped markers at a source position. The touch area surrounds the
+/// visible 29-pixel badge and sets the spacing between separate icons.
 List<List<int>> neptunMarkerGroups(List<Point> positions, double pixelRatio) {
   final groups = <List<int>>[];
-  final spacing = 54 * pixelRatio;
+  final spacing = 2 * neptunMarkerHitRadius * pixelRatio;
   for (var index = 0; index < positions.length; index++) {
     final position = positions[index];
     List<int>? nearest;
