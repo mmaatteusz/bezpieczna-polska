@@ -100,6 +100,26 @@ test('event resync is idempotent and creates one outbox item',async()=>{
  }finally{await db.close();}
 });
 
+test('push retention scrubs inactive preferences before deleting old terminal records',async()=>{
+ const {db,store,push}=await setup();
+ const old=new Date(+now-400*86400000);
+ const policy={inactiveDays:365,disabledDays:30,historyDays:90};
+ try{
+  await push.register(registerBody(deviceA),secret,old);
+  await push.register(registerBody(deviceB),secret,now);
+  await store.put(event('retention'));
+  await push.prune(policy,now);
+  assert.equal((await device(db,deviceA)).disabled_reason,'INACTIVITY_EXPIRED');
+  assert.equal((await device(db,deviceA)).token_ciphertext,'revoked');
+  assert.deepEqual(JSON.parse(String((await device(db,deviceA)).preferences)).locations,[]);
+  assert.equal((await outbox(db)).find(row=>row.device_id===deviceB)?.state,'PENDING');
+  await db.run('UPDATE push_outbox SET created_at=?',[old.toISOString()]);
+  await push.prune(policy,new Date(+now+31*86400000));
+  assert.equal(await device(db,deviceA),undefined);
+  assert.deepEqual((await outbox(db)).map(row=>[row.device_id,row.state]),[[deviceB,'PENDING']]);
+ }finally{await db.close();}
+});
+
 test('revisions replace the same Android alert while unrelated events keep distinct tags',async()=>{
  const {db,store,push,provider}=await setup();
  try{
@@ -530,6 +550,12 @@ test('PostGIS restart preserves push outbox and encrypted device token',{skip:!p
   db=openDb(process.env.TEST_DATABASE_URL);store=new Store(db);await store.init();provider=new FakeProvider();push=new PushService(db,key,provider);
   assert.equal(Number((await db.all('SELECT COUNT(*) AS n FROM push_outbox WHERE device_id=?',[dbId]))[0].n),1);
   await push.dispatchDue(now);assert.equal(provider.sent[0].token,token);
+  const old=new Date(+now-400*86400000);
+  await push.unregister(dbId,secret,old);
+  await db.run('UPDATE push_outbox SET created_at=? WHERE device_id=?',[old.toISOString(),dbId]);
+  await push.prune({inactiveDays:365,disabledDays:30,historyDays:90},now);
+  assert.equal(await device(db,dbId),undefined);
+  assert.equal((await db.all('SELECT id FROM push_outbox WHERE device_id=?',[dbId])).length,0);
  }finally{
   await db.run('DELETE FROM push_outbox WHERE device_id=?',[dbId]);await db.run('DELETE FROM push_devices WHERE device_id=?',[dbId]);
   await db.run('DELETE FROM event_revisions WHERE event_id=?',['push-fixture-'+eventId]);await db.run("DELETE FROM incident_revisions WHERE payload LIKE ?",['%push-fixture-'+eventId+'%']);await db.close();

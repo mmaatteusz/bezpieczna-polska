@@ -47,8 +47,13 @@ POSTGIS_PACKAGE="$(dpkg-query -W -f='${Status}' postgresql-17-postgis-3 2>/dev/n
 [[ "${POSTGIS_PACKAGE}" == "install ok installed" ]] || fail "postgresql-17-postgis-3 package not installed"
 pass "postgis_package_installed"
 
-if ss -ltnH | awk '{print $4}' | grep -Eq '(^|:)0\.0\.0\.0:5432$|^\[::\]:5432$|(^|:)0\.0\.0\.0:8080$|^\[::\]:8080$'; then
-  fail "database or API is listening on a public wildcard address"
+ADMIN_PORT="$(sed -n 's/^ADMIN_PORT=//p' /etc/bezpieczna-polska/backend.env 2>/dev/null | head -n1 || true)"
+ADMIN_PORT="${ADMIN_PORT:-8081}"
+[[ "${ADMIN_PORT}" =~ ^[0-9]{1,5}$ ]] || fail "invalid admin port"
+if ss -ltnH | awk -v admin_port="${ADMIN_PORT}" '
+  $4 ~ ":(5432|8080|" admin_port ")$" && $4 !~ /^(127\.0\.0\.1|\[::1\]):/ { found=1 }
+  END { exit !found }'; then
+  fail "database, API or administration is listening beyond loopback"
 fi
 pass "private_ports_not_public"
 
@@ -90,6 +95,9 @@ if systemctl is-active --quiet bezpieczna-polska-api.service; then
     fail "health identity does not match release SHA"
   jq -e '.ready == true and .database == "postgres" and .postgis == true' <<<"${READY}" >/dev/null ||
     fail "ready/PostGIS contract failed"
+  PUBLIC_ADMIN="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/admin/metrics)"
+  PRIVATE_ADMIN="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "http://127.0.0.1:${ADMIN_PORT}/admin/metrics")"
+  [[ "${PUBLIC_ADMIN}" == 404 && "${PRIVATE_ADMIN}" == 401 ]] || fail "admin listener isolation check failed"
   pass "api_runtime_healthy build_sha=${RELEASE_SHA}"
 else
   warn "API service not active yet; runtime checks skipped"

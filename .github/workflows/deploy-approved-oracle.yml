@@ -1,7 +1,7 @@
 name: Roll out approved Oracle release
 on:
   workflow_run:
-    workflows: [Auto bump prerelease on main]
+    workflows: [Production infrastructure and release gate]
     branches: [main]
     types: [completed]
 permissions:
@@ -9,20 +9,22 @@ permissions:
   actions: write
 jobs:
   deploy:
-    if: github.event.workflow_run.conclusion == 'success' && contains(github.event.workflow_run.head_commit.message, '[deploy-oracle]')
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      contains(github.event.workflow_run.head_commit.message, '[deploy-oracle]')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
       GH_TOKEN: ${{ github.token }}
-      API_BASE_URL: ${{ vars.PREVIEW_API_BASE_URL }}
+      API_BASE_URL: ${{ vars.PRODUCTION_API_BASE_URL || vars.PREVIEW_API_BASE_URL }}
+      TARGET_SHA: ${{ github.event.workflow_run.head_sha }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: main
-      - name: Request exact approved main deployment after version bump
+      - name: Request deployment of the commit verified by the gate
         shell: bash
         run: |
           set -euo pipefail
           test -n "$API_BASE_URL"
-          TARGET_SHA="$(git rev-parse HEAD)"
+          [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
           gh workflow run oracle-deploy.yml --ref main -f "target_sha=$TARGET_SHA" -f "api_base_url=$API_BASE_URL"

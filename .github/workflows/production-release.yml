@@ -121,6 +121,26 @@ jobs:
           mkdir -p ../output
           node scripts/live-neptun.mjs ../output/neptun-live.json
 
+  attest-oracle-source:
+    needs: verify
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Record the backend and infrastructure Git objects
+        run: git ls-tree -r --full-tree HEAD backend infra/oracle > oracle-source.manifest
+      - uses: actions/attest@v4
+        with:
+          subject-path: oracle-source.manifest
+
   android-release:
     permissions:
       contents: write

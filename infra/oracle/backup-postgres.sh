@@ -62,7 +62,7 @@ find "${BACKUP_DIR}" -type f -name 'bezpieczna-polska-*.dump' -mtime "+${RETENTI
 STATUS_DIR=/var/lib/bezpieczna-polska/monitoring
 install -d -m 0755 "${STATUS_DIR}"
 jq -n --arg completedAt "$(date -u +%FT%TZ)" --argjson offVm "${OFF_VM}" \
-  '{completedAt:$completedAt,offVm:$offVm,restoreVerifiedAt:null}' > "${STATUS_DIR}/backup-status.json.tmp"
+  '{completedAt:$completedAt,offVm:$offVm}' > "${STATUS_DIR}/backup-status.json.tmp"
 chmod 0644 "${STATUS_DIR}/backup-status.json.tmp"
 mv "${STATUS_DIR}/backup-status.json.tmp" "${STATUS_DIR}/backup-status.json"
 

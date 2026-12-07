@@ -1,5 +1,6 @@
 import type {Db} from './store.js';
 import {statfs,readFile} from 'node:fs/promises';
+import {dirname,join} from 'node:path';
 
 export async function initWorkerMetrics(db:Db){
  await db.run('CREATE TABLE IF NOT EXISTS worker_metrics(name TEXT PRIMARY KEY,started_at TEXT NOT NULL,finished_at TEXT,last_success_at TEXT,duration_ms INTEGER,error_code TEXT)');
@@ -18,8 +19,18 @@ export async function operationalMetrics(db:Db,now=new Date()){
  let disk:unknown={state:'UNAVAILABLE'};
  try{const d=await statfs(process.env.MONITOR_DISK_PATH??'/');disk={state:'AVAILABLE',totalBytes:d.blocks*d.bsize,availableBytes:d.bavail*d.bsize,usedPercent:d.blocks?100*(1-d.bfree/d.blocks):0};}catch{}
  let backup:unknown={state:'NOT_CONFIGURED',ageSeconds:null};
- if(process.env.BACKUP_STATUS_FILE){
-  try{const b=JSON.parse(await readFile(process.env.BACKUP_STATUS_FILE,'utf8'));const seconds=age(b.completedAt);if(seconds===null||typeof b.offVm!=='boolean')throw new Error();backup={state:'AVAILABLE',ageSeconds:seconds,offVm:b.offVm,restoreVerifiedAt:b.restoreVerifiedAt??null};}
+ const backupStatusFile=process.env.BACKUP_STATUS_FILE;
+ if(backupStatusFile){
+  try{
+   const b=JSON.parse(await readFile(backupStatusFile,'utf8')),seconds=age(b.completedAt);
+   if(seconds===null||typeof b.offVm!=='boolean')throw new Error();
+   let restoreVerifiedAt=b.restoreVerifiedAt??null;
+   try{
+    const restore=JSON.parse(await readFile(join(dirname(backupStatusFile),'restore-status.json'),'utf8'));
+    if(age(restore.restoreVerifiedAt)!==null)restoreVerifiedAt=restore.restoreVerifiedAt;
+   }catch{}
+   backup={state:'AVAILABLE',ageSeconds:seconds,offVm:b.offVm,restoreVerifiedAt};
+  }
   catch{backup={state:'UNAVAILABLE',ageSeconds:null};}
  }
  return {push:{states:Object.fromEntries(queue.map(q=>[String(q.state),{count:Number(q.count),oldestAgeSeconds:age(q.oldest_at),overdueSeconds:['PENDING','RETRY'].includes(String(q.state))?age(q.next_due_at):null}]))},workers:workers.map(w=>({name:w.name,scheduleLagSeconds:Math.max(0,(age(w.started_at)??0)-(intervals[String(w.name)]??0)),running:w.finished_at===null,runAgeSeconds:w.finished_at===null?age(w.started_at):null,lastSuccessAgeSeconds:age(w.last_success_at),durationMs:w.duration_ms,errorCode:w.error_code})),disk,backup};

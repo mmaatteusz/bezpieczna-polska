@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ ${EUID} -ne 0 ]]; then
-  echo "Run as root: sudo BP_DEPLOY_USER=ubuntu bash $0" >&2
+  echo "Run as root: sudo BP_DEPLOY_USER=bp-deploy bash $0" >&2
   exit 1
 fi
 
@@ -24,9 +24,13 @@ if [[ -z "${CODENAME}" ]]; then
   exit 1
 fi
 
-DEPLOY_USER="${BP_DEPLOY_USER:-${SUDO_USER:-ubuntu}}"
-if ! id "${DEPLOY_USER}" >/dev/null 2>&1; then
+DEPLOY_USER="${BP_DEPLOY_USER:-bp-deploy}"
+if [[ ! "${DEPLOY_USER}" =~ ^[a-z_][a-z0-9_-]*$ ]] || ! id "${DEPLOY_USER}" >/dev/null 2>&1; then
   echo "Deploy user ${DEPLOY_USER} does not exist." >&2
+  exit 1
+fi
+if [[ "$(id -u "${DEPLOY_USER}")" == 0 ]] || id -nG "${DEPLOY_USER}" | tr ' ' '\n' | grep -Eq '^(sudo|admin|wheel)$'; then
+  echo 'Use a dedicated non-administrator account for CI deployments.' >&2
   exit 1
 fi
 
@@ -34,7 +38,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
-apt-get install -y ca-certificates curl gnupg nginx certbot python3-certbot-nginx docker.io ufw jq postgresql-common
+apt-get install -y ca-certificates curl git gnupg nginx certbot python3-certbot-nginx docker.io ufw jq postgresql-common
 
 install -d -m 0755 /usr/share/postgresql-common/pgdg
 curl -fsSL https://www.postgresql.org/media/keys/ACCC4CF8.asc |
@@ -48,12 +52,15 @@ systemctl enable --now postgresql
 systemctl enable --now docker
 systemctl enable --now nginx
 
-usermod -aG docker "${DEPLOY_USER}"
+if id -nG "${DEPLOY_USER}" | tr ' ' '\n' | grep -Fxq docker; then
+  gpasswd -d "${DEPLOY_USER}" docker
+fi
 
 install -d -m 0750 -o root -g root /etc/bezpieczna-polska
 install -d -m 0755 -o root -g root /opt/bezpieczna-polska
 install -d -m 0755 -o root -g root /opt/bezpieczna-polska/releases
 install -d -m 0700 -o root -g root /var/backups/bezpieczna-polska
+install -d -m 0755 -o root -g root /var/lib/bezpieczna-polska/monitoring
 
 install -m 0755 "${SCRIPT_DIR}/deploy-release.sh" /usr/local/sbin/bp-deploy-release
 install -m 0755 "${SCRIPT_DIR}/rollback-release.sh" /usr/local/sbin/bp-rollback-release
@@ -68,9 +75,6 @@ install -m 0644 "${SCRIPT_DIR}/systemd/bezpieczna-polska-backup.timer" /etc/syst
 
 cat > "/etc/sudoers.d/bezpieczna-polska-deploy" <<EOF
 ${DEPLOY_USER} ALL=(root) NOPASSWD: /usr/local/sbin/bp-deploy-release
-${DEPLOY_USER} ALL=(root) NOPASSWD: /usr/local/sbin/bp-rollback-release
-${DEPLOY_USER} ALL=(root) NOPASSWD: /bin/systemctl status bezpieczna-polska-api.service
-${DEPLOY_USER} ALL=(root) NOPASSWD: /usr/bin/journalctl -u bezpieczna-polska-api.service
 EOF
 chmod 0440 /etc/sudoers.d/bezpieczna-polska-deploy
 visudo -cf /etc/sudoers.d/bezpieczna-polska-deploy
@@ -84,4 +88,4 @@ systemctl enable --now bezpieczna-polska-backup.timer
 
 echo "Host bootstrap complete."
 echo "Next: configure-database.sh, /etc/bezpieczna-polska/backend.env, DNS and enable-tls.sh."
-echo "Deploy user ${DEPLOY_USER} must start a new login session to receive docker group membership."
+echo "Close any existing sessions belonging to ${DEPLOY_USER} before enabling CI access."

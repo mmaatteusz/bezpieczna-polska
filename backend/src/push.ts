@@ -467,6 +467,23 @@ export class PushService{
    safeError(reason),now.toISOString(),id
   ]);
  }
+ async prune({inactiveDays,disabledDays,historyDays}:{inactiveDays:number;disabledDays:number;historyDays:number},now=new Date()){
+  const cutoff=(days:number)=>new Date(now.getTime()-days*86400000).toISOString();
+  await this.db.transaction(async db=>{
+   const lock=db.kind==='postgres'?' FOR UPDATE SKIP LOCKED':'';
+   const inactive=await db.all(`SELECT device_id FROM push_devices WHERE enabled=1 AND last_seen_at<?
+    ORDER BY last_seen_at,device_id LIMIT 250${lock}`,[cutoff(inactiveDays)]);
+   for(const row of inactive)await this.scrubDevice(db,String(row.device_id),'INACTIVITY_EXPIRED',now);
+   await db.run(`DELETE FROM push_outbox WHERE id IN (SELECT id FROM push_outbox
+    WHERE state IN ('ACCEPTED','DELIVERED','PERMANENT_FAILURE','EXPIRED','SUPERSEDED') AND created_at<?
+    ORDER BY created_at,id LIMIT 1000${lock})`,[cutoff(historyDays)]);
+   await db.run(`DELETE FROM push_devices WHERE device_id IN (SELECT d.device_id FROM push_devices d
+    WHERE d.enabled=0 AND d.disabled_at<?
+    AND NOT EXISTS (SELECT 1 FROM push_outbox o WHERE o.device_id=d.device_id AND o.state IN ('PENDING','RETRY','SENDING'))
+    ORDER BY d.disabled_at,d.device_id LIMIT 250${lock})`,[cutoff(disabledDays)]);
+  });
+ }
+
  private async claimDue(now:Date,limit:number){
   const stale=new Date(now.getTime()-5*60000).toISOString();
   return this.db.transaction(async db=>{

@@ -16,9 +16,9 @@ export interface Db {
  transaction<T>(work:(db:Db)=>Promise<T>):Promise<T>;
  close():Promise<void>;
 }
-export function openDb(url?:string,path='bezpieczna.db'):Db{
+export function openDb(url?:string,path='bezpieczna.db',poolMax=Number(process.env.PG_POOL_MAX??10)):Db{
  if(url){
-  const pool=new pg.Pool({connectionString:url,max:Number(process.env.PG_POOL_MAX??10),connectionTimeoutMillis:5000,idleTimeoutMillis:30000,statement_timeout:30000,query_timeout:35000});
+  const pool=new pg.Pool({connectionString:url,max:poolMax,connectionTimeoutMillis:5000,idleTimeoutMillis:30000,statement_timeout:30000,query_timeout:35000});
   const convert=(s:string)=>{let i=0;return s.replace(/\?/g,()=>`$${++i}`);};
   const handle=(client:pg.Pool|pg.PoolClient):Db=>({kind:'postgres',
    all:async(s,v=[]) => (await client.query(convert(s),v)).rows as Row[],
@@ -73,7 +73,40 @@ export class Store{
   const rows=await this.db.all('SELECT r.payload FROM event_revisions r JOIN (SELECT event_id,MAX(revision) AS rev FROM event_revisions GROUP BY event_id) last ON r.event_id=last.event_id AND r.revision=last.rev'+filter);
   return rows.map(r=>eventSchema.parse(JSON.parse(r.payload as string))).sort((a,b)=>(b.publishedAt??b.publicationDate??'').localeCompare(a.publishedAt??a.publicationDate??'')||a.id.localeCompare(b.id));
  }
- async snapshot(){return this.db.transaction(async db=>{const s=new Store(db);const events=await s.events();return {events,health:await s.health(),incidents:await s.incidents(),radiationMeasurements:await s.radiationMeasurements()};});}
+ async snapshot(mobileRegion?:string){return this.db.transaction(async db=>{
+  const s=new Store(db);
+  const events=mobileRegion?await s.mobileSnapshotEvents(mobileRegion):await s.events();
+  return {events,health:await s.health(),incidents:await s.incidents(),radiationMeasurements:await s.radiationMeasurements()};
+ });}
+ private async mobileSnapshotEvents(region:string){
+  const postgres=this.db.kind==='postgres';
+  const document=postgres?'latest.payload::jsonb':'latest.payload';
+  const regionScope=region==='PL'?'TRUE':postgres
+   ? `(jsonb_array_length(${document}->'regions')=0 OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(${document}->'regions') AS region(code) WHERE code IN ('PL',?)))`
+   : `(json_array_length(${document},'$.regions')=0 OR EXISTS (SELECT 1 FROM json_each(${document},'$.regions') WHERE value IN ('PL',?)))`;
+  const paa=postgres
+   ? `EXISTS (SELECT 1 FROM jsonb_array_elements(${document}->'sources') AS source(item) WHERE item->>'id'='PAA')`
+   : `EXISTS (SELECT 1 FROM json_each(${document},'$.sources') WHERE value->>'id'='PAA')`;
+  // Keep the inputs to national and regional status/radiation intact. Limit
+  // only the remaining, region-relevant history before reading it into Node.
+  const statusRelevant=`(${document}->>'lifecycle' IN ('ACTIVE','SCHEDULED') OR
+   (${document}->>'lifecycle'='UNKNOWN' AND ${document}->>'officialWarning' IN (${postgres?"'true'":'1'}))
+   OR ${document}->>'securityLevel' IS NOT NULL OR ${paa})`;
+  const rows=await this.db.all(`WITH latest AS (
+   SELECT r.payload,r.event_id FROM event_revisions r
+   JOIN (SELECT event_id,MAX(revision) AS rev FROM event_revisions GROUP BY event_id) current
+   ON r.event_id=current.event_id AND r.revision=current.rev
+  ), history AS (
+   SELECT payload,event_id FROM latest WHERE NOT ${statusRelevant} AND ${regionScope}
+   AND COALESCE(${document}->>'countryCode','PL')<>'UA'
+   ORDER BY COALESCE(${document}->>'publishedAt',${document}->>'publicationDate','') DESC,event_id
+   LIMIT 121
+  )
+  SELECT payload FROM latest WHERE ${statusRelevant}
+  UNION ALL SELECT payload FROM history`,region==='PL'?[]:[region]);
+  return rows.map(row=>eventSchema.parse(JSON.parse(String(row.payload))))
+   .sort((a,b)=>(b.publishedAt??b.publicationDate??'').localeCompare(a.publishedAt??a.publicationDate??'')||a.id.localeCompare(b.id));
+ }
  async get(id:string){const r=await this.db.all('SELECT payload FROM event_revisions WHERE event_id=? ORDER BY revision DESC LIMIT 1',[id]);return r.length?eventSchema.parse(JSON.parse(r[0].payload as string)):null;}
  async put(input:Event,actor='adapter',reason='Source content updated',expectedRevision?:number){
   return this.db.transaction(async db=>{const s=new Store(db);const change=await s.putRecord(input,actor,reason,expectedRevision);if(!change)return false;const events=await s.events();await s.reconcileIncidents(events);await queuePushChanges(db,[change],events,await s.incidents());return true;});
@@ -284,8 +317,11 @@ export class Store{
   }
  }
  async incidentTimeline(id:string){
-  const incident=(await this.incidents()).find(i=>i.id===id);if(!incident)return [];
-  const rows=(await Promise.all(incident.relatedEventIds.map(eventId=>this.timeline(eventId)))).flat();
+  const [record]=await this.db.all('SELECT payload FROM incident_revisions WHERE incident_id=? ORDER BY revision DESC LIMIT 1',[id]);
+  if(!record)return [];
+  const incident=JSON.parse(String(record.payload)) as Incident;
+  const rows:Awaited<ReturnType<Store['timeline']>>=[];
+  for(const eventId of incident.relatedEventIds)rows.push(...await this.timeline(eventId));
   return rows.sort((a,b)=>String(a.recorded_at).localeCompare(String(b.recorded_at))||a.payload.id.localeCompare(b.payload.id)||a.payload.revision-b.payload.revision);
  }
  async incidentHistory(id:string){return (await this.db.all('SELECT payload,recorded_at FROM incident_revisions WHERE incident_id=? ORDER BY revision',[id])).map(r=>({...r,payload:JSON.parse(r.payload as string)}));}
