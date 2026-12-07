@@ -564,8 +564,13 @@ void main() {
       neptunController.symbols.single.options.iconImage,
       'neptun-cluster-8',
     );
+    await tester.pump();
+    expect(
+      find.text('Stuknij licznik na mapie, aby zobaczyć wpisy w grupie.'),
+      findsOneWidget,
+    );
     await neptunController.moveCamera(
-      CameraUpdate.newLatLngZoom(const LatLng(49, 31), 7),
+      CameraUpdate.newLatLngZoom(const LatLng(49, 31), 6),
     );
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(seconds: 3)),

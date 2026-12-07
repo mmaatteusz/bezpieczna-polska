@@ -238,8 +238,8 @@ void main() {
     }
   });
 
-  test('NEPTUN merges overlapping icons at either screen density', () {
-    const positions = [Point(0, 0), Point(0, 0), Point(40, 0), Point(80, 0)];
+  test('NEPTUN keeps close icons grouped and separates visible badges', () {
+    const positions = [Point(0, 0), Point(0, 0), Point(20, 0), Point(38, 0)];
     const grouped = [
       [0, 1, 2],
       [3],
