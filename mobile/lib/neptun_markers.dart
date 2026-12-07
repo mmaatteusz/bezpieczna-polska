@@ -1,3 +1,4 @@
+import 'dart:math' show Point;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -28,10 +29,56 @@ Color neptunMarkerAccent(String type) => switch (type) {
   _ => const Color(0xffa7b9c8),
 };
 
-Future<Uint8List> neptunIconPng(String type, {double pixelRatio = 1}) async {
+/// Group overlapping icons around an existing marker position.
+/// The first index in each group is its anchor on the map.
+List<List<int>> neptunMarkerGroups(
+  List<Point<num>> positions,
+  double separation,
+) {
+  final groups = <List<int>>[];
+  final anchors = <(int, int), List<int>>{};
+  final separationSquared = separation * separation;
+  for (var index = 0; index < positions.length; index++) {
+    final point = positions[index];
+    if (!point.x.isFinite || !point.y.isFinite) continue;
+    final x = (point.x / separation).floor();
+    final y = (point.y / separation).floor();
+    int? closest;
+    var closestDistance = separationSquared;
+    for (var column = x - 1; column <= x + 1; column++) {
+      for (var row = y - 1; row <= y + 1; row++) {
+        for (final group in anchors[(column, row)] ?? const <int>[]) {
+          final distance = positions[groups[group].first].squaredDistanceTo(
+            point,
+          );
+          if (distance < closestDistance) {
+            closest = group;
+            closestDistance = distance.toDouble();
+          }
+        }
+      }
+    }
+    if (closest == null) {
+      (anchors[(x, y)] ??= []).add(groups.length);
+      groups.add([index]);
+    } else {
+      groups[closest].add(index);
+    }
+  }
+  return groups;
+}
+
+Future<Uint8List> neptunIconPng(
+  String type, {
+  double pixelRatio = 1,
+  int? count,
+}) async {
   final size = (40 * pixelRatio).ceil();
   final recorder = ui.PictureRecorder();
-  _MarkerPainter(type).paint(Canvas(recorder), Size.square(size.toDouble()));
+  _MarkerPainter(
+    type,
+    count: count,
+  ).paint(Canvas(recorder), Size.square(size.toDouble()));
   final picture = recorder.endRecording();
   try {
     final image = await picture.toImage(size, size);
@@ -62,22 +109,24 @@ class NeptunMarkerGlyph extends StatelessWidget {
 
 class _MarkerPainter extends CustomPainter {
   final String type;
+  final int? count;
 
-  const _MarkerPainter(this.type);
+  const _MarkerPainter(this.type, {this.count});
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.scale(size.width / 40, size.height / 40);
 
-    final accent = neptunMarkerAccent(type);
+    final count = this.count;
+    final accent = count == null
+        ? neptunMarkerAccent(type)
+        : const Color(0xfff4ad53);
     final paint = Paint()..color = accent;
-    final badge = RRect.fromLTRBR(
-      5.5,
-      5.5,
-      34.5,
-      34.5,
-      const Radius.circular(9),
+    final inset = count == null ? 5.5 : 2.5;
+    final badge = RRect.fromRectAndRadius(
+      Rect.fromLTRB(inset, inset, 40 - inset, 40 - inset),
+      Radius.circular(count == null ? 9 : 17.5),
     );
     canvas.drawRRect(
       badge.shift(const Offset(0, 1)),
@@ -101,6 +150,24 @@ class _MarkerPainter extends CustomPainter {
         ..strokeWidth = 1.15
         ..color = accent,
     );
+
+    if (count != null) {
+      final label = TextPainter(
+        text: TextSpan(
+          text: '$count',
+          style: TextStyle(
+            color: Colors.white,
+            fontSize: count < 1000 ? 16 : 12,
+            fontWeight: FontWeight.w700,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      label.paint(canvas, Offset(20 - label.width / 2, 20 - label.height / 2));
+      label.dispose();
+      canvas.restore();
+      return;
+    }
 
     final glyph = Paint()..color = const Color(0xfffbfcff);
     final stroke = Paint()
@@ -279,5 +346,6 @@ class _MarkerPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_MarkerPainter oldDelegate) => oldDelegate.type != type;
+  bool shouldRepaint(_MarkerPainter oldDelegate) =>
+      oldDelegate.type != type || oldDelegate.count != count;
 }

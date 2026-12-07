@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' show Point;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -329,14 +330,22 @@ Future<void> _registerNeptunMapIcons(
   }
 }
 
-Map<String, dynamic>? neptunThreatForFeature(NeptunData data, dynamic feature) {
-  if (feature is! Map || feature['properties'] is! Map) return null;
-  final id = feature['properties']['threatId'];
-  if (id is! String || id.isEmpty) return null;
-  for (final threat in data.liveThreats) {
-    if (threat['id'] == id) return threat;
+List<Map<String, dynamic>> neptunThreatsForFeatures(
+  NeptunData data,
+  Iterable<dynamic> features,
+) {
+  final ids = <String>{};
+  for (final feature in features.whereType<Map>()) {
+    if (feature['properties'] case {'threatIds': final List members}) {
+      ids.addAll(members.whereType<String>());
+    } else if (feature['properties'] case {'threatId': final String id}) {
+      ids.add(id);
+    }
   }
-  return null;
+  if (ids.isEmpty) return const [];
+  return data.liveThreats
+      .where((threat) => ids.contains(threat['id']))
+      .toList();
 }
 
 List<Map<String, dynamic>> neptunLiveMarkerFeatures(NeptunData data) {
@@ -773,8 +782,9 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   bool get cameraMoving => controller?.isCameraMoving ?? false;
   bool syncInProgress = false;
   bool syncPending = false;
-  String? _liveLayerSignature, _historyLayerSignature;
+  String? _liveMarkerSignature, _historyLayerSignature;
   List<Map<String, dynamic>> _liveMarkers = const [];
+  final _markerClusterImages = <int>{};
   bool _hasPulseMarkers = false;
   bool _allowMotion = false;
   bool _writingPulse = false;
@@ -1157,18 +1167,11 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           ? <Map<String, dynamic>>[]
           : neptunLiveMarkerFeatures(data);
       final liveSignature = jsonEncode(markers);
-      if (_liveLayerSignature != liveSignature) {
-        await c.setGeoJsonSource('neptun-live', {
-          'type': 'FeatureCollection',
-          'features': markers,
-        });
-        if (!mounted || controller != c) return;
-        _liveLayerSignature = liveSignature;
+      if (_liveMarkerSignature != liveSignature) {
+        _liveMarkerSignature = liveSignature;
         _liveMarkers = markers;
-        _hasPulseMarkers = markers.any((m) => m['properties']['pulse'] == true);
-        _updatePulse();
-        await refreshSymbols();
       }
+      await refreshSymbols();
       final history = data?.data['map'] ?? emptyNeptunGeoJson;
       final historySignature = jsonEncode(history);
       if (_historyLayerSignature != historySignature &&
@@ -1206,40 +1209,105 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     }
     _refreshSymbolsPending = false;
     renderingSymbols = true;
+    final markers = _liveMarkers;
+    final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+    // Android's native projection returns physical pixels. iOS and web
+    // project to logical points.
+    final separation =
+        !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+        ? 48 * pixelRatio
+        : 48.0;
+    bool current() =>
+        mounted &&
+        ready &&
+        controller == c &&
+        !cameraMoving &&
+        identical(_liveMarkers, markers);
     try {
       final bounds = await c.getVisibleRegion();
-      if (!mounted || controller != c || cameraMoving) return;
-      final positions = <List<Object>>[];
-      final options = <SymbolOptions>[];
-      for (final feature in _liveMarkers) {
+      if (!current()) return;
+      final positions = <LatLng>[];
+      final visible = <Map<String, dynamic>>[];
+      for (final feature in markers) {
         final coordinates = feature['geometry']['coordinates'] as List;
         final position = LatLng(
           (coordinates[1] as num).toDouble(),
           (coordinates[0] as num).toDouble(),
         );
         if (!bounds.contains(position)) continue;
-        final properties = feature['properties'];
+        positions.add(position);
+        visible.add(feature);
+      }
+      final groups = positions.isEmpty
+          ? const <List<int>>[]
+          : neptunMarkerGroups(
+              await c.toScreenLocationBatch(positions),
+              separation,
+            );
+      if (!current()) return;
+      final rendered = <Map<String, dynamic>>[];
+      final options = <SymbolOptions>[];
+      for (final group in groups) {
+        final anchor = visible[group.first];
+        final properties = anchor['properties'] as Map;
         final type = properties['type'] as String;
-        positions.add([
-          properties['threatId'] as String,
-          type,
-          ...coordinates.cast<num>(),
-        ]);
+        final count = group.length;
+        final image = count == 1
+            ? neptunMapIconId(type)
+            : 'neptun-cluster-$count';
+        if (count > 1 && !_markerClusterImages.contains(count)) {
+          final bytes = await neptunIconPng(
+            'unknown',
+            pixelRatio: pixelRatio,
+            count: count,
+          );
+          if (!current()) return;
+          await c.addImage(image, bytes);
+          if (mounted &&
+              ready &&
+              controller == c &&
+              identical(_liveMarkers, markers)) {
+            _markerClusterImages.add(count);
+          }
+          if (!current()) return;
+        }
+        rendered.add({
+          ...anchor,
+          'properties': {
+            ...properties,
+            'threatIds': [
+              for (final index in group)
+                visible[index]['properties']['threatId'] as String,
+            ],
+            'pulse': group.any(
+              (index) => visible[index]['properties']['pulse'] == true,
+            ),
+          },
+        });
         options.add(
           SymbolOptions(
-            geometry: position,
-            iconImage: neptunMapIconId(type),
+            geometry: positions[group.first],
+            iconImage: image,
             iconSize: 1,
             iconAnchor: 'center',
           ),
         );
       }
-      final signature = jsonEncode(positions);
+      final signature = jsonEncode(rendered);
       if (lastSymbolSignature == signature) return;
+      lastSymbolSignature = null;
       await c.clearSymbols();
-      if (!mounted || controller != c) return;
+      if (!current()) return;
       if (options.isNotEmpty) await c.addSymbols(options);
+      if (!current()) return;
+      await c.setGeoJsonSource('neptun-live', {
+        'type': 'FeatureCollection',
+        'features': rendered,
+      });
+      if (!current()) return;
       lastSymbolSignature = signature;
+      _hasPulseMarkers = rendered.any((m) => m['properties']['pulse'] == true);
+      _updatePulse();
     } catch (error) {
       lastSymbolSignature = null;
       debugPrint('NEPTUN bitmap rendering failed: $error');
@@ -1495,14 +1563,11 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           : await c.queryRenderedFeatures(point, const [
               'neptun-live-hit-points',
             ], null);
-      if (!mounted) return;
-      final candidates = <String, Map<String, dynamic>>{};
-      if (data != null) {
-        for (final feature in features.whereType<Map>()) {
-          final item = neptunThreatForFeature(data, feature);
-          if (item != null) candidates[item['id'] as String] = item;
-        }
-      }
+      if (!mounted || controller != c) return;
+      final currentData = widget.data;
+      final candidates = currentData == null
+          ? const <Map<String, dynamic>>[]
+          : neptunThreatsForFeatures(currentData, features);
       if (candidates.isEmpty) {
         if (mounted && controller == c && !await openWarningsAt(c, point)) {
           await _showAviationDetails(c, point);
@@ -1512,7 +1577,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       debugPrint('NEPTUN selected entries: ${candidates.length}');
       Map<String, dynamic>? threat;
       if (candidates.length == 1) {
-        threat = candidates.values.single;
+        threat = candidates.single;
       } else {
         threat = await showModalBottomSheet<Map<String, dynamic>>(
           context: context,
@@ -1533,7 +1598,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
                       style: Theme.of(sheetContext).textTheme.titleLarge,
                     ),
                   ),
-                  for (final item in candidates.values)
+                  for (final item in candidates)
                     ListTile(
                       leading: NeptunMarkerGlyph(type: item['type'] as String),
                       title: Text(item['title'] as String),
@@ -1887,10 +1952,11 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     ready = false;
     _pulseVisible = false;
     _updatePulse();
-    _liveLayerSignature = null;
+    _liveMarkerSignature = null;
     _historyLayerSignature = null;
     _historyReplayRevision++;
     _liveMarkers = const [];
+    _markerClusterImages.clear();
     _hasPulseMarkers = false;
     lastSymbolSignature = null;
     try {
@@ -1960,13 +2026,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       );
       await c.addSource(
         'neptun-live',
-        GeojsonSourceProperties(
-          // Populate only after images and symbol layers have been registered.
-          data: {'type': 'FeatureCollection', 'features': []},
-          // Keep the type of each live entry visible even at country scale.
-          // Nearby entries may overlap; tapping them opens the entry picker.
-          cluster: false,
-        ),
+        const GeojsonSourceProperties(data: emptyNeptunGeoJson),
       );
       await _registerNeptunMapIcons(c, pixelRatio);
       await c.addCircleLayer(
@@ -1988,8 +2048,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           circleOpacity: 0.001,
         ),
       );
-      // Bitmap annotations retain a fixed screen size at every zoom and do not
-      // disappear through collision placement. No remote glyphs are required.
+      // The viewport groups icons before rendering, so MapLibre never needs
+      // to hide an entry through symbol collision placement.
       await c.setSymbolIconAllowOverlap(true);
       await c.setSymbolIconIgnorePlacement(true);
       if (!mounted || controller != c) return;
