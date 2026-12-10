@@ -17,7 +17,7 @@ Bezpieczna Polska zbiera komunikaty z oficjalnych źródeł, pokazuje ich zasię
 
 ## Stan projektu i pobieranie
 
-Aktualny kod rozwojowy: **1.0.0** (`build 84`).
+Aktualny kod rozwojowy: **1.0.3** (`build 87`).
 
 **Android jest priorytetem.** Publikacja w Google Play pozostaje w przygotowaniu. Kod i konfiguracja iOS znajdują się w repozytorium, lecz iOS nie jest obecnie celem wydania.
 
@@ -32,7 +32,7 @@ APK pobieraj z [GitHub Releases](https://github.com/mmaatteusz/bezpieczna-polska
 
 Workflow `Auto bump prerelease on main` obsługuje numerację prerelease i uruchamia build testowego APK. Samo podbicie wersji nie oznacza publikacji w sklepie ani wdrożenia backendu. Więcej: [kanały Android, podpisy i wydania](docs/PRODUCTION_RUNBOOK.md).
 
-**Backend Oracle działa na wersji 1.0.0.** Kontrola z 1 grudnia 2026 r. potwierdziła commit `a50da02564e9b1e8906a3afedf857ed4857282a0` oraz gotowość PostgreSQL i PostGIS. Bieżący stan API można sprawdzić w [`/health`](https://bezpieczna-polska-api.duckdns.org/health) i [`/ready`](https://bezpieczna-polska-api.duckdns.org/ready). Podpisane APK i AAB wymagają zaliczenia bramki wydania dla wdrożonego SHA. [Informacje o wydaniu](docs/releases/1.0.0.md).
+**Wersja 1.0.3** poprawia grupowanie znaczników NEPTUN i wysyłkę powiadomień RCB oraz RSO. [Informacje o wydaniu](docs/releases/1.0.3.md).
 
 Workflow [Publish Android beta](.github/workflows/beta-release.yml) dla commita oznaczonego `[release-beta]` czeka na pełną regresję i kontrolę infrastruktury, wdraża jego dokładny SHA na Oracle, a następnie publikuje prerelease z przetestowanym APK ARM64 i sumą SHA-256. APK zawiera konfigurację Firebase. Backend przed wysyłką ponownie sprawdza preferencje urządzenia; zakończenie alarmu UkraineAlarm wywnioskowane tylko ze zniknięcia z feedu nie powoduje push (pozostaje w historii).
 
@@ -51,7 +51,7 @@ Po ręcznym wdrożeniu na VM publikację stabilnego wydania uruchamia workflow `
 | Mapa | Warstwy komunikatów, IMGW, schronień i PAA; granice województw, szczegóły obiektów i legenda zależna od widoku. |
 | Schronienia | Lista, wyszukiwanie, najbliższe punkty i przejście do zewnętrznej nawigacji. Wpis w katalogu nie gwarantuje otwarcia ani dostępności obiektu. |
 | PAA | Komunikaty i pomiary promieniowania z datą oraz źródłem. |
-| NEPTUN | Bieżące wpisy, odtwarzanie opublikowanych śladów historycznych i warstwa oficjalnych ostrzeżeń bez IMGW. Opcjonalna warstwa lotów pasażerskich Flightradar24 wymaga konfiguracji API na backendzie. Położenia zagrożeń są przybliżone. |
+| NEPTUN | Bieżące wpisy, odtwarzanie opublikowanych śladów historycznych i warstwa oficjalnych ostrzeżeń bez IMGW. Mapa pasażerska jest dostępna przez zewnętrzny odnośnik do Flightradar24. Położenia zagrożeń są przybliżone. |
 | Ukraina | Warstwa UkraineAlarm API v3, gdy backend ma klucz. Alarmy Ukrainy nie zmieniają statusu Polski. |
 | GNSS / GPS | Dzienne dane GPSJAM o dokładności pozycji samolotów oraz odnośnik do zewnętrznej mapy RTGMS. GPSJAM nie jest pomiarem GPS telefonu ani samodzielnym dowodem zagłuszania. |
 | Obserwowane miejsca i push | Zapis miejsc, wybór kategorii, rejestracja urządzenia i rzeczywisty test push przez backend. |
@@ -76,13 +76,11 @@ Wyniki wcześniejszych audytów są zapisami z konkretnego dnia. [Stan infrastru
 
 | Priorytet | Zadanie | Stan pracy |
 | --- | --- | --- |
-| P0 | Wdrożenie 1.0.0 na Oracle i publikacja APK/AAB | Poprzednia próba SSH zakończyła się timeoutem; po wdrożeniu wymagane są kontrola runtime i publikacja |
 | P0 | Precyzyjna sytuacja lokalna na Start, świeżość wszystkich istotnych źródeł | Kod zintegrowany; pozostaje próba na rzeczywistym Androidzie |
 | P0 | Wygaśnięcie push, odrzucanie starych komunikatów i otwieranie właściwego alertu | Kod zintegrowany: TTL, ponowna kontrola aktualności i otwieranie alertu; pozostaje test urządzenia |
 | P0 | Pełna polityka prywatności, publiczny kontakt, retencja i Data safety | [Polityka prywatności](docs/PRIVACY_POLICY.md) zawiera administratora i publiczny kontakt; pozostają ograniczenia retencji beta oraz weryfikacja formularza [Data safety](docs/PLAY_DATA_SAFETY.md) |
 | P0 | TalkBack, duży tekst, odmowa GPS/push, słaba sieć i dłuższe działanie mapy | Próby z rzeczywistymi użytkownikami pozostają do wykonania |
 | P1 | Poprzedni publiczny APK → nowy APK z zachowaniem danych i push | [Kontrola artefaktów i procedura](docs/ANDROID_RELEASE_MIGRATION.md) są w repozytorium; pełny test migracji pozostaje do wykonania |
-| P1 | Flightradar24 | Kod jest na `main`; wymagane są dostęp API, sprawdzenie uprawnień i kosztów oraz konfiguracja i test danych na żywo |
 | P1 | Wydajność backendu i monitoring przed większym ruchem | Aktualizacja różnic, metryki i opcjonalne role procesów są w kodzie; [pomiary i wdrożenie](docs/BACKEND_CAPACITY.md) wymagają weryfikacji na hoście |
 
 Pozostałe zadania i kolejność wdrożeń: [ROADMAP.md](docs/ROADMAP.md). [Integracja 17 PR-ów](docs/PR_INTEGRATION_2026-10-04.md) łączy poprawki we wspólnym kodzie. Opublikowany APK i działający backend wymagają osobnego builda oraz wdrożenia.

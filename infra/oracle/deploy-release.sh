@@ -7,17 +7,12 @@ if [[ ${EUID} -ne 0 ]]; then
 fi
 
 SHA="${1:-}"
-ARCHIVE="${2:-}"
 ROOT=/opt/bezpieczna-polska
 ENV_FILE=/etc/bezpieczna-polska/backend.env
 SERVICE=bezpieczna-polska-api.service
 
-if [[ ! "${SHA}" =~ ^[a-f0-9]{40}$ ]]; then
-  echo "First argument must be a 40-character lowercase git SHA." >&2
-  exit 1
-fi
-if [[ ! -f "${ARCHIVE}" ]]; then
-  echo "Release archive not found: ${ARCHIVE}" >&2
+if [[ $# -ne 1 || ! "${SHA}" =~ ^[a-f0-9]{40}$ ]]; then
+  echo "Pass one 40-character lowercase git SHA from main." >&2
   exit 1
 fi
 if [[ ! -f "${ENV_FILE}" ]]; then
@@ -33,25 +28,45 @@ for key in APP_ENV NODE_ENV PUBLIC_BASE_URL DATABASE_URL ADMIN_TOKEN TRUST_PROXY
   fi
 done
 
-TMP="${ROOT}/releases/.${SHA}.tmp"
+umask 077
+exec 9>"${ROOT}/deployment.lock"
+flock -w 60 9
+TMP="$(mktemp -d "${ROOT}/releases/.incoming.XXXXXXXX")"
+trap 'rm -rf -- "${TMP}"' EXIT
 RELEASE="${ROOT}/releases/${SHA}"
-rm -rf "${TMP}"
-mkdir -p "${TMP}"
-tar -xzf "${ARCHIVE}" -C "${TMP}"
-test -f "${TMP}/backend/Dockerfile"
-test -f "${TMP}/backend/package-lock.json"
+REPO=mmaatteusz/bezpieczna-polska
+mkdir "${TMP}/source"
 
-docker build --pull -t "bp-api:${SHA}" "${TMP}/backend"
-
-docker run --rm --network host   --env-file "${ENV_FILE}"   -e "BUILD_SHA=${SHA}"   "bp-api:${SHA}" node dist/migrate.js
-
-rm -rf "${RELEASE}"
-mv "${TMP}" "${RELEASE}"
-
+# Derive the source from GitHub on the VM. The caller cannot supply a path,
+# archive, URL or the expected checksum for privileged extraction.
+gate="$(curl --fail --silent --show-error --max-time 25 --proto '=https' \
+  "https://api.github.com/repos/${REPO}/actions/workflows/production-release.yml/runs?head_sha=${SHA}&event=push&branch=main&status=success")"
+jq -e --arg sha "${SHA}" --arg repo "${REPO}" '.workflow_runs | any(.head_sha==$sha and
+  .head_branch=="main" and .event=="push" and .conclusion=="success" and
+  .head_repository.full_name==$repo and .path==".github/workflows/production-release.yml")' <<<"${gate}" >/dev/null
+git init --quiet "${TMP}/git"
+git -C "${TMP}/git" -c fetch.fsckObjects=true fetch --no-tags "https://github.com/${REPO}.git" refs/heads/main
+git -C "${TMP}/git" merge-base --is-ancestor "${SHA}" FETCH_HEAD
 PREVIOUS=""
 if [[ -f "${ROOT}/release.env" ]]; then
   PREVIOUS="$(sed -n 's/^BUILD_SHA=//p' "${ROOT}/release.env" | head -n1)"
+  [[ "${PREVIOUS}" =~ ^[a-f0-9]{40}$ ]]
+  git -C "${TMP}/git" merge-base --is-ancestor "${PREVIOUS}" "${SHA}" || {
+    echo "Target does not advance the installed commit. Use operator rollback." >&2
+    exit 1
+  }
 fi
+git -C "${TMP}/git" archive "${SHA}" backend infra/oracle | tar --no-same-owner --no-same-permissions -xf - -C "${TMP}/source"
+test -f "${TMP}/source/backend/Dockerfile"
+test -f "${TMP}/source/backend/package-lock.json"
+
+docker build --pull -t "bp-api:${SHA}" "${TMP}/source/backend"
+
+docker run --rm --network host --cap-drop=ALL --security-opt=no-new-privileges --read-only \
+  --env-file "${ENV_FILE}" -e "BUILD_SHA=${SHA}" "bp-api:${SHA}" node dist/migrate.js
+
+rm -rf "${RELEASE}"
+mv "${TMP}/source" "${RELEASE}"
 
 printf 'BUILD_SHA=%s\n' "${SHA}" > "${ROOT}/release.env.tmp"
 chmod 0644 "${ROOT}/release.env.tmp"
@@ -84,5 +99,4 @@ if [[ "${healthy}" != true ]]; then
   exit 1
 fi
 
-rm -f "${ARCHIVE}"
 echo "Oracle candidate release healthy: ${SHA}"

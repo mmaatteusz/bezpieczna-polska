@@ -551,24 +551,26 @@ void main() {
       () => Future<void>.delayed(const Duration(seconds: 3)),
     );
     await tester.pump(const Duration(seconds: 3));
-    // Country-scale zoom must retain every threat type, including nearby ones.
+    // At overview zoom all eight entries fit under one count badge.
     await neptunController.moveCamera(
-      CameraUpdate.newLatLngZoom(const LatLng(49, 31), 5),
+      CameraUpdate.newLatLngZoom(const LatLng(49, 31), 4),
     );
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(seconds: 3)),
     );
     await tester.pump(const Duration(seconds: 3));
     await neptunState.refreshSymbols();
-    expect(neptunController.symbols, hasLength(8));
     expect(
-      neptunController.symbols
-          .map((symbol) => symbol.options.iconImage)
-          .toSet(),
-      {for (final type in titles.keys) neptunMapIconId(type)},
+      neptunController.symbols.single.options.iconImage,
+      'neptun-cluster-8',
+    );
+    await tester.pump();
+    expect(
+      find.text('Stuknij licznik na mapie, aby zobaczyć wpisy w grupie.'),
+      findsOneWidget,
     );
     await neptunController.moveCamera(
-      CameraUpdate.newLatLngZoom(const LatLng(49, 31), 7),
+      CameraUpdate.newLatLngZoom(const LatLng(49, 31), 6),
     );
     await tester.runAsync(
       () => Future<void>.delayed(const Duration(seconds: 3)),
@@ -584,21 +586,24 @@ void main() {
     final entries = await neptunController.queryRenderedFeatures(point, [
       'neptun-live-hit-points',
     ], null);
-    expect(entries, hasLength(3));
-    expect(entries.map((entry) => entry['properties']['type']).toSet(), {
-      'uav',
-      'fpv',
-      'missile',
-    });
-    for (var i = 0; i < 150 && neptunController.symbols.length != 8; i++) {
+    expect(
+      (jsonDecode(entries.single['properties']['clusterMembers'] as String)
+              as List)
+          .toSet(),
+      {'neptun-uav', 'neptun-fpv', 'neptun-missile'},
+    );
+    for (var i = 0; i < 150 && neptunController.symbols.length != 6; i++) {
       await tester.pump(const Duration(milliseconds: 200));
     }
-    expect(neptunController.symbols, hasLength(8));
+    expect(neptunController.symbols, hasLength(6));
     expect(
       neptunController.symbols
           .map((symbol) => symbol.options.iconImage)
           .toSet(),
-      {for (final type in titles.keys) neptunMapIconId(type)},
+      {
+        'neptun-cluster-3',
+        for (final type in titles.keys.skip(3)) neptunMapIconId(type),
+      },
     );
     final dpr = tester.view.devicePixelRatio;
     final origin = tester.getTopLeft(find.byType(MapLibreMap));

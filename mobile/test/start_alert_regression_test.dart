@@ -37,6 +37,129 @@ SafetyEvent warning({
 });
 
 void main() {
+  testWidgets('similar RSO notices expand to their original reports', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final notices = [
+      for (final (index, title) in [
+        'Uwaga SMOG',
+        'UWAGA "SMOG"',
+        'UWAGA SMOG !!!',
+        'UWAGA SMOG !!!',
+      ].indexed)
+        warning(
+          id: 'notice-$index',
+          title: title,
+          description: 'Treść komunikatu $index',
+          validTo: '2099-12-31T23:59:00Z',
+        )..data.addAll({'severity': 'NORMAL', 'officialWarning': false}),
+      warning(
+        id: 'another-date',
+        title: 'Uwaga SMOG',
+        validTo: '2099-12-30T23:59:00Z',
+      )..data.addAll({'severity': 'NORMAL', 'officialWarning': false}),
+      warning(
+        id: 'high-warning',
+        title: 'Uwaga SMOG',
+        validTo: '2099-12-31T23:59:00Z',
+      ),
+    ];
+    String? opened;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AlertsScreen(
+            initialRegion: '04',
+            events: notices,
+            onOpenEvent: (event) => opened = event.id,
+            onRefresh: () async {},
+          ),
+        ),
+      ),
+    );
+
+    final group = find.textContaining('Komunikaty: 6\nRóżne terminy');
+    final second = find.byKey(const ValueKey('alert-card-04-notice-1'));
+    expect(group, findsOneWidget);
+    expect(find.byType(SafetyEventCard), findsNothing);
+    expect(second, findsNothing);
+    await tester.tap(group);
+    await tester.pumpAndSettle();
+    expect(find.byType(SafetyEventCard), findsNWidgets(6));
+    expect(find.text('Treść komunikatu 1'), findsOneWidget);
+    await tester.tap(second);
+    expect(opened, 'notice-1');
+  });
+
+  testWidgets('weather groups preserve sources, coverage and validity', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final warnings = [
+      warning(
+        id: 'rso-1',
+        title: 'Opady marznące/1',
+        validTo: '2099-12-29T23:59:00Z',
+      ),
+      warning(
+        id: 'rso-2',
+        title: 'Opady marznące/1 (13 powiatów)',
+        validTo: '2099-12-30T23:59:00Z',
+      ),
+      warning(
+        id: 'imgw-1',
+        title: 'IMGW: Opady marznące — stopień 1',
+        validTo: '2099-12-31T23:59:00Z',
+        sourceId: 'IMGW_METEO',
+        sourceName: 'IMGW-PIB',
+        regions: ['04', '14'],
+      ),
+      warning(
+          id: 'imgw-future',
+          title: 'IMGW: Opady marznące — stopień 1',
+          validTo: '2099-12-31T23:59:00Z',
+          sourceId: 'IMGW_METEO',
+        )
+        ..data.addAll({
+          'lifecycle': 'SCHEDULED',
+          'validFrom': '2099-12-31T12:00:00Z',
+        }),
+    ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AlertsScreen(
+            initialRegion: '04',
+            events: warnings,
+            onOpenEvent: (_) {},
+            onRefresh: () async {},
+          ),
+        ),
+      ),
+    );
+    final group = find.textContaining(
+      'Wysokie · Komunikaty: 4\nRóżne terminy · Nadchodzące: 1',
+    );
+    final upcoming = find.byKey(const ValueKey('alert-card-04-imgw-future'));
+    expect(group, findsOneWidget);
+    expect(find.text('Opady marznące'), findsOneWidget);
+    expect(upcoming, findsNothing);
+    await tester.tap(group);
+    await tester.pumpAndSettle();
+    expect(upcoming, findsOneWidget);
+    expect(find.byKey(const ValueKey('alert-card-04-imgw-1')), findsOneWidget);
+    expect(find.text('Kujawsko-pomorskie, Mazowieckie'), findsOneWidget);
+    expect(find.text('IMGW-PIB'), findsOneWidget);
+  });
+
   testWidgets('Alerts shows unavailability before using a saved empty result', (
     tester,
   ) async {
@@ -44,6 +167,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AlertsScreen(
+            initialRegion: 'PL',
             events: const [],
             current: false,
             hasSavedData: true,
@@ -157,6 +281,7 @@ void main() {
           home: Scaffold(
             body: StatefulBuilder(
               builder: (context, state) => AlertsScreen(
+                initialRegion: 'PL',
                 events: [older, current],
                 readRevisions: read,
                 onOpenEvent: (e) => state(() => read[e.id] = e.revision),
@@ -227,12 +352,25 @@ void main() {
       );
       await tester.pumpAndSettle();
 
+      final nationwide = find.byKey(const ValueKey('alerts-pick-PL'));
+      expect(tester.widget<ListTile>(nationwide).trailing, isA<Text>());
+      expect((tester.widget<ListTile>(nationwide).trailing! as Text).data, '3');
+      final kujawsko = find.byKey(const ValueKey('alerts-pick-04'));
+      expect((tester.widget<ListTile>(kujawsko).trailing! as Text).data, '2');
+      await tester.tap(nationwide);
+      await tester.pumpAndSettle();
+
       expect(find.byKey(const ValueKey('alert-region-04')), findsOneWidget);
       expect(find.byKey(const ValueKey('alert-region-14')), findsOneWidget);
       expect(
         find.byKey(const ValueKey('alert-region-__MULTI_REGION__')),
         findsOneWidget,
       );
+      expect(find.text('Alert kujawsko-pomorski'), findsNothing);
+      expect(find.text('Alert mazowiecki'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('alert-region-04')));
+      await tester.tap(find.byKey(const ValueKey('alert-region-14')));
+      await tester.pumpAndSettle();
       expect(find.text('Alert kujawsko-pomorski'), findsOneWidget);
       expect(find.text('Alert mazowiecki'), findsOneWidget);
       expect(find.text('Alert wieloregionalny'), findsOneWidget);
@@ -377,6 +515,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AlertsScreen(
+            initialRegion: '04',
             events: [
               warning(id: 'storm', validTo: '2099-09-26T18:00:00Z'),
               warning(
@@ -471,6 +610,7 @@ void main() {
       MaterialApp(
         home: Scaffold(
           body: AlertsScreen(
+            initialRegion: '04',
             events: events,
             onOpenEvent: (_) {},
             onRefresh: () async {},
@@ -489,6 +629,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Alert przewijania 79'), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('alerts-change-region')).hitTestable(),
+      findsOneWidget,
+    );
     expect(find.byType(ErrorWidget), findsNothing);
     expect(tester.takeException(), isNull);
   });

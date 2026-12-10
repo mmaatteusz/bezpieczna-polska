@@ -49,6 +49,7 @@ AroundResult around(
   DateTime now, {
   bool offline = false,
   List<SafetyEvent> events = const [],
+  List<SafetyEvent> nearby = const [],
 }) => AroundResult.parse({
   'schemaVersion': 1,
   'serverTime': now.toIso8601String(),
@@ -59,7 +60,10 @@ AroundResult around(
     'radiusKm': 20,
     'regionId': '04',
   },
-  'nearbyEvents': [],
+  'nearbyEvents': [
+    for (final event in nearby)
+      {'relevance': 'NEARBY', 'distanceMeters': 7000, 'event': event.data},
+  ],
   'regionalEvents': events
       .map((e) => {'relevance': 'REGION_RELEVANT', 'event': e.data})
       .toList(),
@@ -195,4 +199,57 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Only spatially matched RSO notices appear on Start', (
+    tester,
+  ) async {
+    final now = DateTime.now();
+    SafetyEvent notice(String id, String title) =>
+        warning(id: id, title: title, validTo: '2099-01-01T00:00:00Z')
+          ..data.addAll({
+            'messageContext': 'UNKNOWN',
+            'officialWarning': false,
+            'verification': 'UNVERIFIED',
+            'severity': 'NORMAL',
+            'latitude': 53.094,
+            'longitude': 17.909,
+          });
+    final matched = notice('noise', 'UWAGA HAŁAS');
+    final regional = notice('anchor', 'Tylko znacznik wojewódzki');
+    final training = notice('training', 'Trening syren');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DashboardScreen(
+            snapshot: snapshot(now),
+            events: const [],
+            localityAround: around(
+              now,
+              events: [regional],
+              nearby: [matched, training],
+            ),
+            offlinePackage: null,
+            online: true,
+            loading: false,
+            backgroundSync: false,
+            region: '04',
+            localityLabel: 'Bydgoszcz',
+            error: null,
+            onRefresh: () async {},
+            onChooseLocality: () {},
+            onOpenAlerts: () {},
+            onOpenSecurityLevels: () {},
+            onOpenEvent: (_) {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('KOMUNIKATY Z OKOLICY'), findsOneWidget);
+    expect(find.text('Komunikaty RSO w promieniu 20 km: 1'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('UWAGA HAŁAS'), 200);
+    expect(find.text('Komunikat RSO · Niezweryfikowany'), findsOneWidget);
+    expect(find.text('Tylko znacznik wojewódzki'), findsNothing);
+    expect(find.text('Trening syren'), findsNothing);
+    expect(find.text('OSTRZEŻENIA'), findsNothing);
+  });
 }

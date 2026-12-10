@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../map_layers.dart';
 import '../model.dart';
 import '../offline_packages.dart';
 import '../security_levels.dart';
@@ -55,6 +56,7 @@ class DashboardScreen extends StatelessWidget {
   final Future<void> Function() onRefresh;
   final VoidCallback onChooseLocality;
   final VoidCallback onOpenAlerts;
+  final VoidCallback? onOpenNationalAlerts;
   final VoidCallback? onOpenMap;
   final VoidCallback onOpenSecurityLevels;
   final void Function(SafetyEvent) onOpenEvent;
@@ -75,6 +77,7 @@ class DashboardScreen extends StatelessWidget {
     required this.onRefresh,
     required this.onChooseLocality,
     required this.onOpenAlerts,
+    this.onOpenNationalAlerts,
     this.onOpenMap,
     required this.onOpenSecurityLevels,
     required this.onOpenEvent,
@@ -104,6 +107,7 @@ class DashboardScreen extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final visual = safetyEventAppearance(context, event);
+    final rsoNotice = mapRsoNoticeIsLive(event, now);
     final news = safetyEventNews(event, readRevisions, now);
     final instruction = event.instructions.firstOrNull;
     return Card(
@@ -127,8 +131,14 @@ class DashboardScreen extends StatelessWidget {
                       Text(
                         [
                           if (news != null) news.label,
-                          visual.label,
-                          safetySourceLabel(event),
+                          if (rsoNotice) ...[
+                            'Komunikat RSO',
+                            if (event.data['verification'] == 'UNVERIFIED')
+                              'Niezweryfikowany',
+                          ] else ...[
+                            visual.label,
+                            safetySourceLabel(event),
+                          ],
                         ].join(' · '),
                         style: text.labelMedium?.copyWith(color: visual.accent),
                       ),
@@ -203,14 +213,23 @@ class DashboardScreen extends StatelessWidget {
           return safetyEventTime(b).compareTo(safetyEventTime(a));
         });
     final active = groupSafetyEventsForDashboard(activeEvents);
+    final notices = groupSafetyEventsForDashboard([
+      for (final item in localityAround?.nearbyEvents ?? <NearbySafetyEvent>[])
+        if (mapRsoNoticeIsLive(item.event, now)) item.event,
+    ]);
+    final visibleNotices = notices.take(
+      active.length >= 3 ? 0 : 3 - active.length,
+    );
     final local = {
       'hazardLevel': activeEvents.isEmpty
-          ? 'NO_LOCAL_REPORTS'
+          ? (notices.isEmpty ? 'NO_LOCAL_REPORTS' : 'LOCAL_NOTICES')
           : activeEvents.any((e) => e.data['severity'] == 'CRITICAL')
           ? 'ACTIVE_DANGER'
           : 'CAUTION',
       'displayText': activeEvents.isEmpty
-          ? 'W dostępnych danych nie ma istotnych zdarzeń w tym zakresie.'
+          ? (notices.isEmpty
+                ? 'W dostępnych danych nie ma aktywnych ostrzeżeń ani zlokalizowanych komunikatów RSO.'
+                : 'Komunikaty RSO w promieniu 20 km: ${notices.length}')
           : 'Aktywne komunikaty: ${active.length}',
     };
     final snapshotTime = stamp(snapshot?.data['serverTime']);
@@ -240,7 +259,7 @@ class DashboardScreen extends StatelessWidget {
         status: national,
         fresh: nationalFresh,
         saved: !online && offlinePackage != null,
-        onTap: onOpenAlerts,
+        onTap: onOpenNationalAlerts ?? onOpenAlerts,
       ),
     );
 
@@ -352,7 +371,7 @@ class DashboardScreen extends StatelessWidget {
                   ...active
                       .take(3)
                       .map((group) => _alertSummary(context, group, now))
-                else
+                else if (notices.isEmpty)
                   _InfoBanner(
                     icon: localFresh
                         ? Icons.notifications_none_rounded
@@ -363,10 +382,26 @@ class DashboardScreen extends StatelessWidget {
                         ? 'Sprawdzamy okolicę.'
                         : 'Brak bieżącej oceny okolicy.',
                   ),
-                if (active.length > 3)
+                if (visibleNotices.isNotEmpty) ...[
+                  if (active.isEmpty && localFresh)
+                    const _InfoBanner(
+                      icon: Icons.notifications_none_rounded,
+                      text:
+                          'Brak istotnych aktywnych ostrzeżeń w dostępnych danych.',
+                    ),
+                  const SizedBox(height: 10),
+                  Text('Komunikaty z okolicy', style: text.titleMedium),
+                  const SizedBox(height: 6),
+                  ...visibleNotices.map(
+                    (group) => _alertSummary(context, group, now),
+                  ),
+                ],
+                if (active.length + notices.length > 3)
                   TextButton(
                     onPressed: onOpenAlerts,
-                    child: Text('Zobacz wszystkie (${active.length})'),
+                    child: Text(
+                      'Zobacz wszystkie (${active.length + notices.length})',
+                    ),
                   ),
               ],
               const SizedBox(height: 12),
@@ -585,8 +620,14 @@ class _StatusBand extends StatelessWidget {
         scheme.surfaceContainerLowest,
         scheme.onSurface,
       ),
+      'LOCAL_NOTICES' => (
+        'KOMUNIKATY Z OKOLICY',
+        Icons.info_outline,
+        scheme.surfaceContainerLowest,
+        scheme.onSurface,
+      ),
       'NO_LOCAL_REPORTS' => (
-        'BRAK LOKALNYCH KOMUNIKATÓW',
+        'BRAK KOMUNIKATÓW W DOSTĘPNYCH DANYCH',
         Icons.notifications_none_rounded,
         scheme.surfaceContainerLowest,
         scheme.onSurface,

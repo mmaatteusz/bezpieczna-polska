@@ -4,6 +4,7 @@ import {openDb,Store} from '../src/store.js';
 import {buildApp} from '../src/app.js';
 import {migrate,assertSchema} from '../src/migrate.js';
 import {serverConfig,publicHttpsUrl} from '../src/config.js';
+import {PublicLoad} from '../src/public-load.js';
 
 test('candidate push dispatch can be disabled explicitly and rejects ambiguous values',()=>{
  assert.equal(serverConfig({}).enablePushDispatch,true);
@@ -68,4 +69,37 @@ test('readiness depends on database, not external sources; metrics require admin
    assert.equal((await production.inject('/health')).headers['strict-transport-security'],'max-age=31536000; includeSubDomains');
   }finally{await production.close();}
  }finally{await app.close();await db.close();}
+});
+
+test('production separates admin routes, token scopes and authorization before parsing',async()=>{
+ const db=openDb(undefined,':memory:'),store=new Store(db);
+ const writer='write-0123456789abcdef0123456789abcdef',reader='read-0123456789abcdef0123456789abcdef';
+ await store.init();
+ const publicApp=await buildApp(store,writer,undefined,{stage:'production',trustProxy:true});
+ const adminApp=await buildApp(store,writer,undefined,{stage:'production',adminOnly:true,metricsToken:reader});
+ const auth=(token:string)=>({authorization:'Bearer '+token});
+ try{
+  assert.equal((await publicApp.inject({url:'/admin/metrics',headers:auth(reader)})).statusCode,404);
+  assert.equal((await adminApp.inject('/v1/snapshot')).statusCode,404);
+  assert.equal((await adminApp.inject({url:'/admin/metrics',headers:auth(writer)})).statusCode,401);
+  assert.equal((await adminApp.inject({url:'/admin/metrics',headers:auth(reader)})).statusCode,200);
+  const request={method:'POST' as const,url:'/admin/shelters/import',payload:'{',headers:{'content-type':'application/json'}};
+  assert.equal((await adminApp.inject(request)).statusCode,401);
+  assert.equal((await adminApp.inject({...request,headers:{...request.headers,...auth(reader)}})).statusCode,401);
+  assert.equal((await adminApp.inject({...request,headers:{...request.headers,...auth(writer)}})).statusCode,400);
+ }finally{await publicApp.close();await adminApp.close();await db.close();}
+});
+
+test('public snapshot coalesces identical work, bounds competing work and releases failures',async()=>{
+ const limiter=new PublicLoad(1);
+ const response=Promise.withResolvers<string>();
+ const first=limiter.snapshot('mobile:04',()=>response.promise);
+ const duplicate=limiter.snapshot('mobile:04',async()=>assert.fail('duplicate read'));
+ assert.equal(first,duplicate);
+ await assert.rejects(limiter.snapshot('full:PL',async()=>'other'),/PUBLIC_API_BUSY/);
+ response.resolve('mobile response');
+ assert.equal(await first,'mobile response');
+ assert.equal(await limiter.snapshot('mobile:04',async()=>assert.fail('cached read')),'mobile response');
+ await assert.rejects(limiter.snapshot('full:PL',async()=>{throw new Error('test failure');}),/test failure/);
+ assert.equal(await limiter.snapshot('full:PL',async()=>'full response'),'full response');
 });

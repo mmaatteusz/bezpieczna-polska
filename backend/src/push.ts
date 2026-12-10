@@ -1,7 +1,8 @@
 import {connect as connectHttp2} from 'node:http2';
 import {createCipheriv,createDecipheriv,createHash,createSign,randomBytes,sign as cryptoSign,timingSafeEqual} from 'node:crypto';
+import {DateTime} from 'luxon';
 import {z} from 'zod';
-import {REGIONS,eventSchema,type Event} from './domain.js';
+import {REGIONS,eventSchema,isDatedRsoNotice,type Event} from './domain.js';
 import type {Incident} from './correlation.js';
 
 type Row=Record<string,unknown>;
@@ -178,8 +179,22 @@ function parseDevice(row:Row):StoredDevice{
  };
 }
 
-function relevantChange(previous:Event|null,current:Event){
- if(current.isDemo||current.messageContext!=='ACTUAL'||current.verification!=='CONFIRMED')return null;
+function rcbPublicationDeadline(event:Event,now:Date){
+ if(event.lifecycle!=='UNKNOWN'||!event.publicationDate||!event.sources.some(s=>s.id==='RCB'&&s.tier===1))return null;
+ const localNow=DateTime.fromJSDate(now,{zone:'Europe/Warsaw'});
+ if(event.publicationDate!==localNow.toISODate())return null;
+ return localNow.plus({days:1}).startOf('day').toMillis();
+}
+
+function pushRsoNotice(event:Event){
+ return isDatedRsoNotice(event)&&event.sources.some(source=>source.id==='RSO'&&source.tier===1)&&
+  ['CONFIRMED','UNVERIFIED'].includes(event.verification)&&
+  !/^alert\s+rcb\b/iu.test(event.title)&&
+  (event.severity==='HIGH'||(event.severity==='NORMAL'&&event.geometry!==null));
+}
+
+function relevantChange(previous:Event|null,current:Event,rcbDeadline:number|null,rso:boolean){
+ if(current.isDemo||(!rso&&(current.messageContext!=='ACTUAL'||current.verification!=='CONFIRMED')))return null;
  if(current.securityLevel)return null;
  const sourceIds=new Set(current.sources.map(s=>s.id));
  const isUa=current.countryCode==='UA'||!!current.ukraine||sourceIds.has('UA');
@@ -194,24 +209,25 @@ function relevantChange(previous:Event|null,current:Event){
  }else{
   if(!current.sources.some(s=>s.tier===1))return null;
   if(sourceIds.has('POLICE')||sourceIds.has('PSP_INCIDENTS'))return null;
-  if(!standaloneCategory&&!current.officialWarning)return null;
+  if(!standaloneCategory&&!current.officialWarning&&!rso)return null;
   // Separate informational categories stay outside Status Polski, but still
   // need a meaningful threshold so an RSS refresh does not become notification spam.
   if(isCyber&&current.severity==='INFORMATIONAL')return null;
   if(isBorder&&current.severity==='INFORMATIONAL'&&!['ENDED','CANCELLED','EXPIRED'].includes(current.lifecycle))return null;
  }
  const ended=['ENDED','CANCELLED','EXPIRED'].includes(current.lifecycle);
- if(!previous){
+ const eligibleLifecycle=standaloneCategory||rcbDeadline!==null||['ACTIVE','SCHEDULED'].includes(current.lifecycle);
+ if(!previous||(rcbDeadline!==null&&!previous.officialWarning)){
   if(ended&&standaloneCategory)return {kind:'ENDED' as const,isUa};
-  if(!standaloneCategory&&!['ACTIVE','SCHEDULED'].includes(current.lifecycle))return null;
+  if(!eligibleLifecycle)return null;
   return {kind:'NEW' as const,isUa};
  }
  if(ended&&!['ENDED','CANCELLED','EXPIRED'].includes(previous.lifecycle))return {kind:'ENDED' as const,isUa};
- if(!standaloneCategory&&!['ACTIVE','SCHEDULED'].includes(current.lifecycle))return null;
+ if(!eligibleLifecycle)return null;
  const rank:Record<Event['severity'],number>={INFORMATIONAL:0,NORMAL:1,HIGH:2,CRITICAL:3};
  if(rank[current.severity]>rank[previous.severity])return {kind:'ESCALATED' as const,isUa};
  if(previous.lifecycle!==current.lifecycle&&current.lifecycle==='ACTIVE')return {kind:'ACTIVATED' as const,isUa};
- const fields:(keyof Event)[]=['title','description','severity','validFrom','validTo','instructions','correction','regions','geographicScope'];
+ const fields:(keyof Event)[]=['title','description','severity','validFrom','validTo','instructions','correction','regions','geographicScope','geometry','areaPrecision','locationText','publicationDate'];
  if(fields.some(k=>JSON.stringify(previous[k])!==JSON.stringify(current[k])))return {kind:'CORRECTED' as const,isUa};
  return null;
 }
@@ -229,34 +245,53 @@ function polygonContains(lon:number,lat:number,rings:[number,number][][]){
  if(!rings.length||!pointInRing(lon,lat,rings[0]))return false;
  return !rings.slice(1).some(ring=>pointInRing(lon,lat,ring));
 }
-function pointInGeometry(lon:number,lat:number,geometry:Event['geometry']){
- if(!geometry)return false;
- if(geometry.type==='Point')return geometry.coordinates[0]===lon&&geometry.coordinates[1]===lat;
- if(geometry.type==='Polygon')return polygonContains(lon,lat,geometry.coordinates);
- return geometry.coordinates.some(poly=>polygonContains(lon,lat,poly));
+type Coordinates=[longitude:number,latitude:number];
+const earthRadiusMeters=6371008.8;
+const radians=(degrees:number)=>degrees*Math.PI/180;
+function angularDistance([lon1,lat1]:Coordinates,[lon2,lat2]:Coordinates){
+ const dLat=radians(lat2-lat1),dLon=radians(lon2-lon1);
+ const a=Math.sin(dLat/2)**2+Math.cos(radians(lat1))*Math.cos(radians(lat2))*Math.sin(dLon/2)**2;
+ return 2*Math.asin(Math.sqrt(Math.min(1,a)));
 }
-function distanceMeters(lat1:number,lon1:number,lat2:number,lon2:number){
- const rad=(v:number)=>v*Math.PI/180,dLat=rad(lat2-lat1),dLon=rad(lon2-lon1);
- const a=Math.sin(dLat/2)**2+Math.cos(rad(lat1))*Math.cos(rad(lat2))*Math.sin(dLon/2)**2;
- return 6371008.8*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+function bearing([lon1,lat1]:Coordinates,[lon2,lat2]:Coordinates){
+ const dLon=radians(lon2-lon1),fromLat=radians(lat1),toLat=radians(lat2);
+ return Math.atan2(Math.sin(dLon)*Math.cos(toLat),
+  Math.cos(fromLat)*Math.sin(toLat)-Math.sin(fromLat)*Math.cos(toLat)*Math.cos(dLon));
 }
+function segmentDistance(point:Coordinates,start:Coordinates,end:Coordinates){
+ const fromStart=angularDistance(start,point);
+ const direction=bearing(start,point)-bearing(start,end);
+ const along=Math.atan2(Math.sin(fromStart)*Math.cos(direction),Math.cos(fromStart));
+ if(along<=0)return fromStart;
+ if(along>=angularDistance(start,end))return angularDistance(end,point);
+ return Math.asin(Math.abs(Math.sin(fromStart)*Math.sin(direction)));
+}
+function geometryWithinRadius(point:Coordinates,geometry:NonNullable<Event['geometry']>,radiusKm:number){
+ const radius=radiusKm*1000/earthRadiusMeters;
+ if(geometry.type==='Point')return angularDistance(point,geometry.coordinates)<=radius;
+ const polygons=geometry.type==='Polygon'?[geometry.coordinates]:geometry.coordinates;
+ // Holes exclude containment but their boundary can still lie inside the radius.
+ return polygons.some(rings=>polygonContains(...point,rings)||rings.some(ring=>
+  ring.some((vertex,index)=>index>0&&segmentDistance(point,ring[index-1],vertex)<=radius)));
+}
+const nationwide=(event:Event)=>event.regions.includes('PL')&&(event.geographicScope==='NATIONAL'||event.areaPrecision==='COUNTRY');
 function locationMatches(e:Event,p:PushPreferences){
  return p.locations.some(l=>{
-  if(e.geometry?.type==='Point'){
-   const [lon,lat]=e.geometry.coordinates;
-   return distanceMeters(l.latitude,l.longitude,lat,lon)<=l.radiusKm*1000;
-  }
-  if(e.geometry)return pointInGeometry(l.longitude,l.latitude,e.geometry);
-  return !!l.regionId&&e.regions.includes(l.regionId);
+  if(e.geometry)return geometryWithinRadius([l.longitude,l.latitude],e.geometry,l.radiusKm);
+  return !!l.regionId&&l.regionId!=='PL'&&
+   (nationwide(e)||(e.areaPrecision==='PROVINCE'&&e.regions.includes(l.regionId)));
  });
 }
-function selectCategory(e:Event,p:PushPreferences,isUa:boolean):PushCategory|null{
+function selectCategory(e:Event,p:PushPreferences,isUa:boolean,rso:boolean):PushCategory|null{
  if(isUa)return p.ukraine?'UKRAINE':null;
+ if(rso&&e.severity==='NORMAL'){
+  return p.watchedLocations&&locationMatches(e,p)?'WATCHED_LOCATIONS':null;
+ }
  const sourceIds=new Set(e.sources.map(s=>s.id));
  if((e.eventType==='CYBER'||sourceIds.has('CERT')||sourceIds.has('CSIRT_GOV'))&&p.cyber)return 'CYBER';
  if((e.eventType==='BORDER'||sourceIds.has('SG'))&&p.border)return 'BORDER';
  if(e.severity==='CRITICAL'&&p.criticalPoland)return 'CRITICAL_PL';
- if(p.regionAlerts&&p.regionId&&e.regions.includes(p.regionId))return 'REGION_PL';
+ if(p.regionAlerts&&p.regionId&&(e.regions.includes(p.regionId)||nationwide(e)))return 'REGION_PL';
  if(p.watchedLocations&&locationMatches(e,p))return 'WATCHED_LOCATIONS';
  return null;
 }
@@ -272,16 +307,20 @@ function notificationChannel(e:Event,kind:string){
  if(e.severity==='CRITICAL')return 'bp_alerts_critical';
  return 'bp_alerts_warning';
 }
-function messageFor(e:Event,kind:string,category:PushCategory,entityId:string,now:Date):PushMessage|null{
- const prefix=kind==='ENDED'?'Zakończenie':kind==='CORRECTED'?'Korekta':kind==='ESCALATED'?'Eskalacja':kind==='ACTIVATED'?'Aktywny alert':'Nowy alert';
- const body=(e.correction?.trim()||e.description.trim()||e.title).replace(/\s+/g,' ').slice(0,300);
+function messageFor(e:Event,kind:string,category:PushCategory,entityId:string,now:Date,rcbDeadline:number|null,rso:boolean):PushMessage|null{
+ const prefix=rso?'Komunikat RSO':kind==='ENDED'?'Zakończenie':kind==='CORRECTED'?'Korekta':kind==='ESCALATED'?'Eskalacja':kind==='ACTIVATED'?'Aktywny alert':rcbDeadline!==null?'Opublikowano':'Nowy alert';
+ const scopeNotice=rcbDeadline!==null&&category==='REGION_PL'&&e.areaPrecision==='PROVINCE_SUBSET'
+  ?'Alert dla części województwa. Sprawdź obszar w treści. ':'';
+ const body=(scopeNotice+(e.correction?.trim()||e.description.trim()||e.title)).replace(/\s+/g,' ').slice(0,300);
  let ttlSeconds=notificationLifetimeSeconds(e,kind,category);
+ if(rcbDeadline!==null)ttlSeconds=Math.min(ttlSeconds,Math.floor((rcbDeadline-now.getTime())/1000));
  if(kind!=='ENDED'&&e.validTo){
   const validFor=Math.floor((Date.parse(e.validTo)-now.getTime())/1000);
   if(Number.isFinite(validFor))ttlSeconds=Math.min(ttlSeconds,validFor);
  }
  if(ttlSeconds<=0)return null;
- const channelId=notificationChannel(e,kind),priority=channelId==='bp_alerts_info'?'normal':'high';
+ const channelId=rcbDeadline!==null&&e.severity!=='CRITICAL'?'bp_alerts_warning':notificationChannel(e,kind);
+ const priority=channelId==='bp_alerts_info'?'normal':'high';
  return {
   title:(prefix+': '+e.title).slice(0,160),
   body,
@@ -305,13 +344,14 @@ export async function queuePushChanges(db:PushDb,changes:PushEventChange[],event
  for(const change of changes){
   const current=currentById.get(change.current.id)??change.current,incident=incidentsByEvent.get(current.id);
   if(incident&&incident.primaryEventId!==current.id)continue;
-  const decision=relevantChange(change.previous,current);if(!decision)continue;
+  const rcbDeadline=rcbPublicationDeadline(current,now),rso=pushRsoNotice(current);
+  const decision=relevantChange(change.previous,current,rcbDeadline,rso);if(!decision)continue;
   const entityId=incident?.id??current.id;
   for(const device of devices){
-   const category=selectCategory(current,device.preferences,decision.isUa);if(!category)continue;
+   const category=selectCategory(current,device.preferences,decision.isUa,rso);if(!category)continue;
    const key=sha([device.deviceId,entityId,current.revision,decision.kind,category].join('|'));
    if(dedupe.has(key))continue;dedupe.add(key);
-   const payload=messageFor(current,decision.kind,category,entityId,now);if(!payload)continue;
+   const payload=messageFor(current,decision.kind,category,entityId,now,rcbDeadline,rso);if(!payload)continue;
    const id='PUSH-'+key.slice(0,40);
    try{
     await db.run('INSERT INTO push_outbox(id,dedupe_key,device_id,entity_id,event_id,event_revision,category,notification_kind,payload,state,attempt_count,next_attempt_at,last_attempt_at,last_error_code,created_at,delivered_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[
@@ -427,6 +467,23 @@ export class PushService{
    safeError(reason),now.toISOString(),id
   ]);
  }
+ async prune({inactiveDays,disabledDays,historyDays}:{inactiveDays:number;disabledDays:number;historyDays:number},now=new Date()){
+  const cutoff=(days:number)=>new Date(now.getTime()-days*86400000).toISOString();
+  await this.db.transaction(async db=>{
+   const lock=db.kind==='postgres'?' FOR UPDATE SKIP LOCKED':'';
+   const inactive=await db.all(`SELECT device_id FROM push_devices WHERE enabled=1 AND last_seen_at<?
+    ORDER BY last_seen_at,device_id LIMIT 250${lock}`,[cutoff(inactiveDays)]);
+   for(const row of inactive)await this.scrubDevice(db,String(row.device_id),'INACTIVITY_EXPIRED',now);
+   await db.run(`DELETE FROM push_outbox WHERE id IN (SELECT id FROM push_outbox
+    WHERE state IN ('ACCEPTED','DELIVERED','PERMANENT_FAILURE','EXPIRED','SUPERSEDED') AND created_at<?
+    ORDER BY created_at,id LIMIT 1000${lock})`,[cutoff(historyDays)]);
+   await db.run(`DELETE FROM push_devices WHERE device_id IN (SELECT d.device_id FROM push_devices d
+    WHERE d.enabled=0 AND d.disabled_at<?
+    AND NOT EXISTS (SELECT 1 FROM push_outbox o WHERE o.device_id=d.device_id AND o.state IN ('PENDING','RETRY','SENDING'))
+    ORDER BY d.disabled_at,d.device_id LIMIT 250${lock})`,[cutoff(disabledDays)]);
+  });
+ }
+
  private async claimDue(now:Date,limit:number){
   const stale=new Date(now.getTime()-5*60000).toISOString();
   return this.db.transaction(async db=>{
@@ -464,7 +521,7 @@ export class PushService{
    const event=eventSchema.parse(JSON.parse(String(latest.payload)));
    const preferences=pushPreferencesSchema.parse(JSON.parse(String(row.preferences)));
    const isUa=event.countryCode==='UA'||!!event.ukraine||event.sources.some(s=>s.id==='UA');
-   const category=selectCategory(event,preferences,isUa);
+   const category=selectCategory(event,preferences,isUa,pushRsoNotice(event));
    const inferredUaEnd=isUa&&String(row.notification_kind)==='ENDED'&&!event.validTo;
    if(!category||category!==String(row.category)||inferredUaEnd){
     await this.db.run("UPDATE push_outbox SET state='SUPERSEDED',next_attempt_at=?,last_error_code=? WHERE id=?",[now.toISOString(),inferredUaEnd?'UA_CLEARANCE_UNCONFIRMED':'PREFERENCES_CHANGED',id]);processed++;continue;

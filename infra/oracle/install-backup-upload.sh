@@ -19,7 +19,12 @@ chmod 0700 /usr/local/sbin/bp-backup-upload
 chmod 0600 "$CONFIG"
 install -o root -g root -m 0700 "$SOURCE/backup-postgres.sh" /usr/local/sbin/bp-backup-postgres
 install -o root -g root -m 0644 "$SOURCE/systemd/bezpieczna-polska-backup.service" /etc/systemd/system/
-printf 'BP_REQUIRE_OFF_VM_BACKUP=YES\n' > /etc/bezpieczna-polska/backup.env
-chmod 0600 /etc/bezpieczna-polska/backup.env
+BACKUP_ENV=/etc/bezpieczna-polska/backup.env
+umask 077
+if [[ -f "$BACKUP_ENV" ]]; then
+  sed -i '/^BP_REQUIRE_OFF_VM_BACKUP=/d' "$BACKUP_ENV"
+fi
+printf '\nBP_REQUIRE_OFF_VM_BACKUP=YES\n' >> "$BACKUP_ENV"
+chmod 0600 "$BACKUP_ENV"
 systemctl daemon-reload
 echo 'Upload hook installed. Run a fresh backup and remote restore drill before cutover.'

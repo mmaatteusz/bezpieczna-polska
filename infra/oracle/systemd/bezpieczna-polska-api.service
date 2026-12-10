@@ -9,7 +9,7 @@ Type=simple
 EnvironmentFile=/opt/bezpieczna-polska/release.env
 ExecStartPre=/usr/bin/test -f /etc/bezpieczna-polska/backend.env
 ExecStartPre=-/usr/bin/docker rm -f bezpieczna-polska-api
-ExecStart=/usr/bin/docker run --name bezpieczna-polska-api --network host --env-file /etc/bezpieczna-polska/backend.env -e BUILD_SHA=${BUILD_SHA} bp-api:${BUILD_SHA}
+ExecStart=/usr/bin/docker run --name bezpieczna-polska-api --network host --cap-drop=ALL --security-opt=no-new-privileges --read-only --mount type=bind,src=/var/lib/bezpieczna-polska/monitoring,dst=/var/lib/bezpieczna-polska/monitoring,readonly --env-file /etc/bezpieczna-polska/backend.env -e BUILD_SHA=${BUILD_SHA} -e BACKUP_STATUS_FILE=/var/lib/bezpieczna-polska/monitoring/backup-status.json bp-api:${BUILD_SHA}
 ExecStop=/usr/bin/docker stop -t 20 bezpieczna-polska-api
 Restart=always
 RestartSec=5

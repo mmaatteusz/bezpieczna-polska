@@ -2,7 +2,6 @@ import 'ukraine.dart';
 import 'official_map_warnings.dart';
 import 'neptun.dart';
 import 'neptun_warnings.dart';
-import 'neptun_live_flights.dart';
 import 'radiation.dart';
 
 import 'dart:async';
@@ -589,6 +588,7 @@ class DataRepository {
           .trim()
           .replaceAll(RegExp(r'/+$'), '');
   String get region => prefs.getString('region') ?? 'PL';
+  String? get alertsRegion => prefs.getString('alerts_region');
 
   String? get primaryLocationLabel =>
       prefs.getString('primary_location_label')?.trim().isNotEmpty == true
@@ -781,6 +781,11 @@ class DataRepository {
     await prefs.setString('region', value);
   }
 
+  Future<void> setAlertsRegion(String value) async {
+    if (!regions.containsKey(value)) throw ArgumentError.value(value, 'value');
+    await prefs.setString('alerts_region', value);
+  }
+
   String get ukraineCacheKey => 'ukraine:$api';
   UkraineData? cachedUkraine() {
     try {
@@ -900,27 +905,6 @@ class DataRepository {
       await prefs.setString(key, jsonEncode(result.data));
     }
     return result;
-  }
-
-  Future<NeptunLiveFlights> refreshNeptunLiveFlights() async {
-    final u = _apiUri();
-    final response = await _get(
-      u.replace(path: '${u.path}/v1/neptun/live-flights'),
-    );
-    if (response.statusCode == 404) {
-      return const NeptunLiveFlights(NeptunLiveFlightsState.notConfigured);
-    }
-    if (response.statusCode != 200) _responseFailure(response);
-    if (response.bodyBytes.length > 256 * 1024) {
-      throw const ApiFailure(ApiFailureKind.invalidResponse);
-    }
-    try {
-      return NeptunLiveFlights.parse(
-        jsonDecode(utf8.decode(response.bodyBytes)),
-      );
-    } on FormatException {
-      throw const ApiFailure(ApiFailureKind.invalidResponse);
-    }
   }
 
   String cacheKey(String r) => 'snapshot:$api:$r';

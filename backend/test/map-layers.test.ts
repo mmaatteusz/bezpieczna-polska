@@ -41,7 +41,7 @@ test('Polish warning map includes only current official alerts with mapped scope
   locationText:'TERYT: 0401',
  } as const;
  const {eventSchema}=await import('../src/domain.js');
- const rso={...warning,messageContext:'UNKNOWN',verification:'UNVERIFIED',
+ const rso={...warning,title:'Komunikat o możliwym hałasie',messageContext:'UNKNOWN',verification:'UNVERIFIED',
   sources:[{id:'RSO',name:'RSO',url:'https://komunikaty.tvp.pl/',tier:1}]} as const;
  try{
   for(const event of [
@@ -49,6 +49,8 @@ test('Polish warning map includes only current official alerts with mapped scope
    {...rso,id:'rso-current'},
    {...rso,id:'rso-no-expiry',validTo:null},
    {...rso,id:'rso-exercise',messageContext:'EXERCISE'},
+   {...rso,id:'rso-training',title:'Trening syren'},
+   {...rso,id:'rso-cancel-text',title:'Alert RCB: odwołanie'},
    {...rso,id:'rso-expired',validTo:new Date(now-1).toISOString()},
    {...rso,id:'rso-cancelled',lifecycle:'CANCELLED'},
    {...warning,id:'other-unknown',messageContext:'UNKNOWN'},

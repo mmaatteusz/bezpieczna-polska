@@ -83,6 +83,8 @@ void main() {
     expect(find.text('Duży pożar magazynu'), findsNothing);
     await tester.tap(find.text('Alerty').last);
     await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('alerts-pick-04')));
+    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Filtry i wyszukiwanie'));
     await tester.pumpAndSettle();

@@ -33,6 +33,17 @@ class FakeClient:
 
 
 class UploadTests(unittest.TestCase):
+    def test_backup_bucket_is_private_and_uses_the_configured_key(self):
+        settings = SimpleNamespace(public_access_type="NoPublicAccess", kms_key_id="vault-key")
+        client = SimpleNamespace(get_bucket=lambda *_: SimpleNamespace(data=settings))
+        module.verify_bucket(client, "namespace", "bucket")
+        module.verify_bucket(client, "namespace", "bucket", "vault-key")
+        with self.assertRaises(ValueError):
+            module.verify_bucket(client, "namespace", "bucket", "different-key")
+        settings.public_access_type = "ObjectRead"
+        with self.assertRaises(ValueError):
+            module.verify_bucket(client, "namespace", "bucket")
+
     def test_uploaded_bytes_and_idempotent_retry_are_verified(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "backup.dump"

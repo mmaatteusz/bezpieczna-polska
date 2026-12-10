@@ -100,6 +100,7 @@ def main():
     client = oci.object_storage.ObjectStorageClient(
         {"region": config["region"]}, signer=signer,
         retry_strategy=oci.retry.DEFAULT_RETRY_STRATEGY, timeout=(10, 120))
+    uploader.verify_bucket(client, config["namespace"], config["bucket"], config.get("expectedKmsKeyId"))
     uploader.upload(client, config["namespace"], config["bucket"], "recovery/" + output.name, output)
     print("CONFIG_RECOVERY_UPLOAD_PASS object=recovery/" + output.name)
 

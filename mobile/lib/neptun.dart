@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' show Point;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -12,7 +13,6 @@ import 'map_render_queue.dart';
 import 'model.dart';
 import 'neptun_aviation.dart';
 import 'neptun_history_replay.dart';
-import 'neptun_live_flights.dart';
 import 'neptun_markers.dart';
 import 'neptun_passenger_board.dart';
 import 'neptun_warnings.dart';
@@ -693,7 +693,6 @@ class _NeptunScreenState extends State<NeptunScreen> {
                 polandOnline: polandOnline,
                 ukraineOnline: ukraineOnline,
                 showWarnings: showWarnings,
-                fetchLiveFlights: widget.repository.refreshNeptunLiveFlights,
                 openSource: widget.openSource,
               ),
             ],
@@ -749,7 +748,6 @@ class NeptunMap extends StatefulWidget {
   final bool polandOnline, ukraineOnline, showWarnings;
   final bool animateLive;
   final http.Client? client;
-  final Future<NeptunLiveFlights> Function()? fetchLiveFlights;
   final void Function(String)? openSource;
 
   const NeptunMap({
@@ -762,7 +760,6 @@ class NeptunMap extends StatefulWidget {
     this.polandOnline = false,
     this.ukraineOnline = false,
     this.showWarnings = true,
-    this.fetchLiveFlights,
     this.openSource,
   });
 
@@ -779,6 +776,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   bool syncPending = false;
   String? _liveLayerSignature, _historyLayerSignature;
   List<Map<String, dynamic>> _liveMarkers = const [];
+  final _clusterIcons = <int>{};
+  bool _hasGroupedMarkers = false;
   bool _hasPulseMarkers = false;
   bool _allowMotion = false;
   bool _writingPulse = false;
@@ -808,12 +807,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   int _historyReplayRevision = 0;
   Timer? _historyPlayback;
   bool _historyReplayFailed = false;
-  NeptunLiveFlights? _liveFlights;
-  bool _liveFlightsVisible = false;
-  bool _liveFlightsLayerReady = false;
-  int _liveFlightsGeneration = 0;
-  Timer? _liveFlightsTimer;
-
   @override
   void initState() {
     super.initState();
@@ -836,13 +829,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _updatePulse();
-    if (state == AppLifecycleState.resumed) {
-      unawaited(_refreshLiveFlights());
-    } else if (_liveFlightsVisible) {
-      _stopLiveFlightsRefresh();
-      setState(() => _liveFlights = null);
-      unawaited(_clearLiveFlightMarkers());
-    }
   }
 
   @override
@@ -850,7 +836,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _pulseTimer?.cancel();
     _boardTimer?.cancel();
-    _stopLiveFlightsRefresh();
     _pulseClock.stop();
     ready = false;
     controller?.removeListener(_updatePulse);
@@ -1096,9 +1081,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     if (syncPending) {
       syncPending = false;
       unawaited(syncSources());
-    } else {
-      unawaited(refreshSymbols());
     }
+    unawaited(refreshSymbols());
   }
 
   bool get _canPulse {
@@ -1176,15 +1160,8 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           : neptunLiveMarkerFeatures(data);
       final liveSignature = jsonEncode(markers);
       if (_liveLayerSignature != liveSignature) {
-        await c.setGeoJsonSource('neptun-live', {
-          'type': 'FeatureCollection',
-          'features': markers,
-        });
-        if (!mounted || controller != c) return;
         _liveLayerSignature = liveSignature;
         _liveMarkers = markers;
-        _hasPulseMarkers = markers.any((m) => m['properties']['pulse'] == true);
-        _updatePulse();
         await refreshSymbols();
       }
       final history = data?.data['map'] ?? emptyNeptunGeoJson;
@@ -1225,39 +1202,94 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     _refreshSymbolsPending = false;
     renderingSymbols = true;
     try {
+      final pixelRatio = MediaQuery.devicePixelRatioOf(context);
+      // Android projects to physical pixels. iOS and web report logical ones.
+      final projectionScale =
+          !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+          ? pixelRatio
+          : 1.0;
+      final markers = _liveMarkers;
       final bounds = await c.getVisibleRegion();
-      if (!mounted || controller != c || cameraMoving) return;
-      final positions = <List<Object>>[];
-      final options = <SymbolOptions>[];
-      for (final feature in _liveMarkers) {
+      if (!mounted || !ready || controller != c || cameraMoving) return;
+      final positions = <LatLng>[];
+      final visible = <Map<String, dynamic>>[];
+      for (final feature in markers) {
         final coordinates = feature['geometry']['coordinates'] as List;
         final position = LatLng(
           (coordinates[1] as num).toDouble(),
           (coordinates[0] as num).toDouble(),
         );
         if (!bounds.contains(position)) continue;
-        final properties = feature['properties'];
-        final type = properties['type'] as String;
-        positions.add([
-          properties['threatId'] as String,
-          type,
-          ...coordinates.cast<num>(),
-        ]);
+        positions.add(position);
+        visible.add(feature);
+      }
+      final projected = positions.isEmpty
+          ? const <Point>[]
+          : await c.toScreenLocationBatch(positions);
+      if (!mounted || !ready || controller != c || cameraMoving) return;
+      final groups = neptunMarkerGroups(projected, projectionScale);
+      final features = <Map<String, dynamic>>[];
+      final options = <SymbolOptions>[];
+      final counts = <int>{};
+      for (final group in groups) {
+        final anchor = visible[group.first];
+        final count = group.length;
+        var image = neptunMapIconId(anchor['properties']['type'] as String);
+        if (count == 1) {
+          features.add(anchor);
+        } else {
+          counts.add(count);
+          image = 'neptun-cluster-$count';
+          features.add({
+            ...anchor,
+            'properties': {
+              // Keep complex attributes portable across native GeoJSON APIs.
+              'clusterMembers': jsonEncode([
+                for (final index in group)
+                  visible[index]['properties']['threatId'],
+              ]),
+            },
+          });
+        }
         options.add(
           SymbolOptions(
-            geometry: position,
-            iconImage: neptunMapIconId(type),
+            geometry: positions[group.first],
+            iconImage: image,
             iconSize: 1,
             iconAnchor: 'center',
           ),
         );
       }
-      final signature = jsonEncode(positions);
+      final signature = jsonEncode(features);
       if (lastSymbolSignature == signature) return;
+      for (final count in counts.difference(_clusterIcons)) {
+        final icon = await neptunIconPng(
+          'cluster',
+          pixelRatio: pixelRatio,
+          count: count,
+        );
+        if (!mounted || !ready || controller != c) return;
+        await c.addImage('neptun-cluster-$count', icon);
+        if (!mounted || !ready || controller != c) return;
+        _clusterIcons.add(count);
+      }
+      if (cameraMoving || !identical(markers, _liveMarkers)) return;
       await c.clearSymbols();
-      if (!mounted || controller != c) return;
+      if (!mounted || !ready || controller != c) return;
       if (options.isNotEmpty) await c.addSymbols(options);
+      if (!mounted || !ready || controller != c) return;
+      await c.setGeoJsonSource('neptun-live', {
+        'type': 'FeatureCollection',
+        'features': features,
+      });
+      if (!mounted || !ready || controller != c) return;
       lastSymbolSignature = signature;
+      final hasGroups = counts.isNotEmpty;
+      if (_hasGroupedMarkers != hasGroups) {
+        setState(() => _hasGroupedMarkers = hasGroups);
+      }
+      _hasPulseMarkers = features.any((m) => m['properties']['pulse'] == true);
+      _updatePulse();
     } catch (error) {
       lastSymbolSignature = null;
       debugPrint('NEPTUN bitmap rendering failed: $error');
@@ -1276,145 +1308,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     'low' => 'niska',
     _ => 'nieokreślona',
   };
-
-  void _stopLiveFlightsRefresh() {
-    _liveFlightsTimer?.cancel();
-    _liveFlightsGeneration++;
-  }
-
-  void _toggleLiveFlights(bool enabled) {
-    _stopLiveFlightsRefresh();
-    setState(() {
-      _liveFlightsVisible = enabled;
-      _liveFlights = null;
-    });
-    if (enabled) {
-      unawaited(_focusLiveFlightsRegion());
-      unawaited(_refreshLiveFlights());
-    } else {
-      unawaited(_clearLiveFlightMarkers());
-    }
-  }
-
-  Future<void> _focusLiveFlightsRegion() async {
-    try {
-      await controller?.animateCamera(
-        CameraUpdate.newLatLngBounds(
-          LatLngBounds(
-            southwest: const LatLng(43.5, 14),
-            northeast: const LatLng(56, 42),
-          ),
-          left: 12,
-          right: 12,
-          top: 12,
-          bottom: 12,
-        ),
-      );
-    } catch (_) {
-      // The style may reload before the camera update reaches the map.
-    }
-  }
-
-  Future<void> _clearLiveFlightMarkers() async {
-    if (!_liveFlightsLayerReady) return;
-    try {
-      await controller?.setGeoJsonSource(
-        neptunLiveFlightsSource,
-        neptunEmptyFeatures,
-      );
-    } catch (_) {
-      // A reloaded style starts with an empty source.
-    }
-  }
-
-  Future<void> _refreshLiveFlights() async {
-    final c = controller, fetch = widget.fetchLiveFlights;
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
-    if (!mounted ||
-        !_liveFlightsVisible ||
-        !_liveFlightsLayerReady ||
-        c == null ||
-        fetch == null ||
-        (lifecycle != null && lifecycle != AppLifecycleState.resumed)) {
-      return;
-    }
-    _stopLiveFlightsRefresh();
-    final generation = _liveFlightsGeneration;
-    bool current() =>
-        mounted && controller == c && generation == _liveFlightsGeneration;
-
-    const unavailable = NeptunLiveFlights(NeptunLiveFlightsState.unavailable);
-    NeptunLiveFlights result;
-    try {
-      result = await fetch();
-    } catch (_) {
-      result = unavailable;
-    }
-    if (!current()) return;
-    try {
-      await c.setGeoJsonSource(neptunLiveFlightsSource, result.map);
-    } catch (_) {
-      result = unavailable;
-      if (current()) await _clearLiveFlightMarkers();
-    }
-    if (!current()) return;
-    setState(() => _liveFlights = result);
-    if (result.state != NeptunLiveFlightsState.notConfigured) {
-      _liveFlightsTimer = Timer(
-        const Duration(minutes: 1),
-        () => unawaited(_refreshLiveFlights()),
-      );
-    }
-  }
-
-  String get _liveFlightsStatus => switch (_liveFlights) {
-    null => 'Pobieranie pozycji lotów pasażerskich…',
-    NeptunLiveFlights(state: NeptunLiveFlightsState.notConfigured) =>
-      'Źródło Flightradar24 nie jest podłączone w tej wersji.',
-    NeptunLiveFlights(state: NeptunLiveFlightsState.unavailable) =>
-      'Pozycje lotów chwilowo niedostępne.',
-    final NeptunLiveFlights data =>
-      '${data.flights.isEmpty ? 'Brak bieżących pozycji w tym obszarze.' : 'Bieżące pozycje lotów: ${data.flights.length}'}'
-          '\nOdczyt: ${stamp(data.checkedAt?.toIso8601String())} • odświeżanie co minutę'
-          '${data.limitReached ? '\nLimit odczytu • mapa może pokazywać część lotów.' : ''}',
-  };
-
-  Future<bool> _showLiveFlightDetails(
-    MapLibreMapController c,
-    Point<double> point,
-  ) async {
-    if (_liveFlights?.flights.isNotEmpty != true) return false;
-    final hits = await c.queryRenderedFeatures(point, [
-      neptunLiveFlightsLayer,
-    ], null);
-    if (!mounted || controller != c || hits.isEmpty) return false;
-    final id = hits.first['properties']?['flightId'];
-    final flight = _liveFlights?.flights[id];
-    if (flight == null) return false;
-    final country = neptunFlightCountries[flight.country];
-    final route = '${flight.from ?? '—'} → ${flight.to ?? '—'}';
-    await showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-          child: ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.flight),
-            title: Text('${flight.number} · $route'),
-            subtitle: Text(
-              'Lot pasażerski • $country\n'
-              '${flight.altitudeFt} ft • ${(flight.speedKt * 1.852).round()} km/h\n'
-              'Pozycja: ${stamp(flight.observedAt.toIso8601String())}\n'
-              'Źródło: Flightradar24',
-            ),
-          ),
-        ),
-      ),
-    );
-    return true;
-  }
 
   Future<void> _toggleAviation(NeptunAviationLayer layer, bool visible) async {
     final c = controller;
@@ -1652,16 +1545,27 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           : await c.queryRenderedFeatures(point, const [
               'neptun-live-hit-points',
             ], null);
-      if (!mounted) return;
+      if (!mounted || controller != c) return;
       final candidates = <String, Map<String, dynamic>>{};
       if (data != null) {
         for (final feature in features.whereType<Map>()) {
+          final properties = feature['properties'];
+          if (properties is Map && properties['clusterMembers'] is String) {
+            final ids =
+                (jsonDecode(properties['clusterMembers'] as String) as List)
+                    .toSet();
+            for (final item in data.liveThreats) {
+              if (ids.contains(item['id'])) {
+                candidates[item['id'] as String] = item;
+              }
+            }
+            continue;
+          }
           final item = neptunThreatForFeature(data, feature);
           if (item != null) candidates[item['id'] as String] = item;
         }
       }
       if (candidates.isEmpty) {
-        if (await _showLiveFlightDetails(c, point)) return;
         if (mounted && controller == c && !await openWarningsAt(c, point)) {
           await _showAviationDetails(c, point);
         }
@@ -2043,14 +1947,14 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     if (c == null) return;
     final pixelRatio = MediaQuery.devicePixelRatioOf(context);
     ready = false;
-    _liveFlightsLayerReady = false;
-    _stopLiveFlightsRefresh();
     _pulseVisible = false;
     _updatePulse();
     _liveLayerSignature = null;
     _historyLayerSignature = null;
     _historyReplayRevision++;
     _liveMarkers = const [];
+    _clusterIcons.clear();
+    if (_hasGroupedMarkers) setState(() => _hasGroupedMarkers = false);
     _hasPulseMarkers = false;
     lastSymbolSignature = null;
     try {
@@ -2080,24 +1984,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       }
     }
     if (!mounted || controller != c) return;
-    if (widget.fetchLiveFlights != null) {
-      try {
-        await addNeptunLiveFlightsLayer(c);
-        if (!mounted || controller != c) return;
-        setState(() {
-          _liveFlightsLayerReady = true;
-          _liveFlights = null;
-        });
-        unawaited(_refreshLiveFlights());
-      } catch (_) {
-        if (!mounted || controller != c) return;
-        setState(() {
-          _liveFlights = const NeptunLiveFlights(
-            NeptunLiveFlightsState.unavailable,
-          );
-        });
-      }
-    }
     try {
       await c.addSource(
         'neptun-history',
@@ -2138,13 +2024,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       );
       await c.addSource(
         'neptun-live',
-        GeojsonSourceProperties(
-          // Populate only after images and symbol layers have been registered.
-          data: {'type': 'FeatureCollection', 'features': []},
-          // Keep the type of each live entry visible even at country scale.
-          // Nearby entries may overlap; tapping them opens the entry picker.
-          cluster: false,
-        ),
+        const GeojsonSourceProperties(data: emptyNeptunGeoJson),
       );
       await _registerNeptunMapIcons(c, pixelRatio);
       await c.addCircleLayer(
@@ -2162,12 +2042,11 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         'neptun-live-hit-points',
         const CircleLayerProperties(
           circleColor: '#000000',
-          circleRadius: 22,
+          circleRadius: neptunMarkerHitRadius,
           circleOpacity: 0.001,
         ),
       );
-      // Bitmap annotations retain a fixed screen size at every zoom and do not
-      // disappear through collision placement. No remote glyphs are required.
+      // Entries and count badges are spaced before their bitmaps are placed.
       await c.setSymbolIconAllowOverlap(true);
       await c.setSymbolIconIgnorePlacement(true);
       if (!mounted || controller != c) return;
@@ -2202,15 +2081,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
                   ? null
                   : (visible) => unawaited(_toggleAviation(layer, visible)),
             ),
-          if (widget.fetchLiveFlights != null)
-            FilterChip(
-              avatar: const Icon(Icons.flight, size: 16),
-              label: const Text('Loty na żywo'),
-              selected: _liveFlightsVisible,
-              showCheckmark: false,
-              visualDensity: VisualDensity.compact,
-              onSelected: _liveFlightsLayerReady ? _toggleLiveFlights : null,
-            ),
         ],
       ),
       const SizedBox(height: 6),
@@ -2218,34 +2088,53 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         height: 380,
         child: ClipRRect(
           borderRadius: BorderRadius.circular(16),
-          child: MapLibreMap(
-            gestureRecognizers: mapGestureRecognizers(),
-            styleString: const String.fromEnvironment(
-              'MAP_STYLE_URL',
-              defaultValue: 'https://tiles.openfreemap.org/styles/fiord',
-            ),
-            initialCameraPosition: const CameraPosition(
-              target: LatLng(50.4, 25.2),
-              zoom: 5,
-            ),
-            onMapCreated: (c) {
-              if (!mounted) return;
-              controller?.removeListener(_updatePulse);
-              controller = c..addListener(_updatePulse);
-            },
-            onStyleLoadedCallback: styled,
-            onCameraIdle: cameraIdle,
-            onMapIdle: () {
-              if (lastSymbolSignature == null && _liveMarkers.isNotEmpty) {
-                unawaited(refreshSymbols());
-              }
-            },
-            onMapClick: (point, coordinates) =>
-                unawaited(handleMapTap(point, coordinates)),
-            featureTapsTriggersMapClick: true,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              MapLibreMap(
+                compassEnabled: false,
+                gestureRecognizers: mapGestureRecognizers(),
+                styleString: const String.fromEnvironment(
+                  'MAP_STYLE_URL',
+                  defaultValue: 'https://tiles.openfreemap.org/styles/fiord',
+                ),
+                initialCameraPosition: const CameraPosition(
+                  target: LatLng(50.4, 25.2),
+                  zoom: 5,
+                ),
+                onMapCreated: (c) {
+                  if (!mounted) return;
+                  controller?.removeListener(_updatePulse);
+                  controller = c..addListener(_updatePulse);
+                },
+                onStyleLoadedCallback: styled,
+                onCameraIdle: cameraIdle,
+                onMapIdle: () {
+                  if (lastSymbolSignature == null && _liveMarkers.isNotEmpty) {
+                    unawaited(refreshSymbols());
+                  }
+                },
+                onMapClick: (point, coordinates) =>
+                    unawaited(handleMapTap(point, coordinates)),
+                featureTapsTriggersMapClick: true,
+              ),
+              Positioned(
+                top: 10,
+                right: 10,
+                child: MapNorthButton(controller: () => controller),
+              ),
+            ],
           ),
         ),
       ),
+      if (_hasGroupedMarkers)
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(
+            'Stuknij licznik na mapie, aby zobaczyć wpisy w grupie.',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
       Align(
         alignment: Alignment.centerRight,
         child: TextButton.icon(
@@ -2278,20 +2167,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       if (widget.showWarnings && warningError != null) Text(warningError!),
       if (widget.showWarnings && warningSyncFailed)
         const Text('Nie udało się odświeżyć warstwy oficjalnych ostrzeżeń.'),
-      if (_liveFlightsVisible)
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.flight, color: Color(0xffd4fa86)),
-          title: const Text('Loty pasażerskie · Flightradar24'),
-          subtitle: Text(_liveFlightsStatus),
-          trailing: widget.openSource == null
-              ? null
-              : IconButton(
-                  tooltip: 'Otwórz mapę Flightradar24',
-                  onPressed: () => widget.openSource!(neptunLiveFlightsUrl),
-                  icon: const Icon(Icons.open_in_new),
-                ),
-        ),
       if (_aviationUnavailable) const Text('Warstwy lotnicze są niedostępne.'),
       if (_aviation != null &&
           _visibleAviation.contains(NeptunAviationLayer.airspace))
@@ -2345,13 +2220,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           const Text(
             'Puls oznacza bieżący wpis. Fioletowa linia oznacza ślad historyczny.',
           ),
-          if (_liveFlightsVisible)
-            const Padding(
-              padding: EdgeInsets.only(top: 8),
-              child: Text(
-                'Jasnozielone samoloty to bieżące loty pasażerskie w Polsce, na Słowacji, na Węgrzech, w Rumunii, Mołdawii, Białorusi i zachodniej części Rosji.',
-              ),
-            ),
           const SizedBox(height: 8),
           const Text(
             'Kolor tła oznacza państwo. Większe turkusowe koło oznacza więcej lotów w danym miesiącu.',

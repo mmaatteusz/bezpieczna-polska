@@ -141,6 +141,8 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(NavigationDestination, 'Alerty'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('alerts-pick-04')));
+      await tester.pumpAndSettle();
       await tester.scrollUntilVisible(
         find.textContaining('Niezależne źródła: 2'),
         200,

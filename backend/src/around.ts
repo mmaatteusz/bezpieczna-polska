@@ -1,5 +1,5 @@
 import {z} from 'zod';
-import {REGIONS,sourceHealth,type Event} from './domain.js';
+import {isDatedRsoNotice,REGIONS,sourceHealth,type Event} from './domain.js';
 import {Store} from './store.js';
 
 export const aroundQuerySchema=z.object({
@@ -11,9 +11,10 @@ export const aroundQuerySchema=z.object({
 
 export type AroundQuery=z.infer<typeof aroundQuerySchema>;
 
-function usable(e:Event,now:Date){
+function usable(e:Event,now:Date,includeRsoNotices=false){
  if(e.countryCode==='UA'||e.ukraine||e.sources.some(s=>s.id==='UA'))return false;
- if(e.isDemo||e.securityLevel||e.messageContext!=='ACTUAL'||e.verification==='REFUTED')return false;
+ if(e.isDemo||e.securityLevel||e.verification==='REFUTED')return false;
+ if(e.messageContext!=='ACTUAL'&&!(includeRsoNotices&&isDatedRsoNotice(e)))return false;
  if(['ENDED','CANCELLED','EXPIRED'].includes(e.lifecycle))return false;
  if(e.validFrom&&Date.parse(e.validFrom)>now.getTime())return false;
  if(e.validTo&&Date.parse(e.validTo)<=now.getTime())return false;
@@ -36,7 +37,7 @@ export async function aroundLocation(store:Store,q:AroundQuery,now=new Date()){
   const nearRows=await scoped.nearbyEvents(q.latitude,q.longitude,Math.round(q.radiusKm*1000),50);
   const nearestShelters=await scoped.nearestShelters(q.latitude,q.longitude,3);
   const nearby=nearRows
-   .filter(row=>usable(row.event,now))
+   .filter(row=>usable(row.event,now,true))
    .map(row=>({event:row.event,distanceMeters:row.distanceMeters,relevance:'NEARBY' as const}));
   const nearbyIds=new Set(nearby.map(row=>row.event.id));
   const regionalEvents=q.regionId

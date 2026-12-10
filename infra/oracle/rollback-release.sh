@@ -14,6 +14,8 @@ if [[ ! "${SHA}" =~ ^[a-f0-9]{40}$ ]]; then
   echo "Usage: $0 <40-char-sha>" >&2
   exit 1
 fi
+exec 9>"${ROOT}/deployment.lock"
+flock -w 60 9
 if ! docker image inspect "bp-api:${SHA}" >/dev/null 2>&1; then
   echo "Image bp-api:${SHA} is not available locally." >&2
   exit 1
