@@ -126,7 +126,6 @@ void main() {
       await tester.pumpAndSettle();
       expect(requests, 1);
       expect(find.text('24\u202f000 MW'), findsOneWidget);
-      expect(find.text('Saldo · import'), findsOneWidget);
       await tester.tap(find.byTooltip('Odśwież dane PSE'));
       await tester.pumpAndSettle();
       expect(requests, 2);
@@ -134,7 +133,9 @@ void main() {
         find.text('Brak nowego odczytu. Wyświetlamy ostatnie dane.'),
         findsOneWidget,
       );
-      expect(find.text('24\u202f000 MW'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('24\u202f000 MW'), 100);
+      await tester.scrollUntilVisible(find.text('Saldo · import'), 140);
+      expect(find.text('750 MW'), findsWidgets);
       await tester.scrollUntilVisible(find.text('Niemcy · Import'), 180);
       expect(find.text('Ukraina · Eksport'), findsOneWidget);
       expect(tester.takeException(), isNull);
