@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../imgw_warning_areas.dart';
 import '../map_layers.dart';
 import '../model.dart';
 import '../offline_packages.dart';
@@ -52,6 +53,7 @@ class DashboardScreen extends StatelessWidget {
   final bool backgroundSync;
   final String region;
   final String? localityLabel;
+  final ({double latitude, double longitude})? localityCoordinates;
   final String? error;
   final Future<void> Function() onRefresh;
   final VoidCallback onChooseLocality;
@@ -73,6 +75,7 @@ class DashboardScreen extends StatelessWidget {
     required this.backgroundSync,
     required this.region,
     required this.localityLabel,
+    this.localityCoordinates,
     required this.error,
     required this.onRefresh,
     required this.onChooseLocality,
@@ -101,8 +104,9 @@ class DashboardScreen extends StatelessWidget {
   Widget _alertSummary(
     BuildContext context,
     SafetyEventDisplayGroup group,
-    DateTime now,
-  ) {
+    DateTime now, {
+    bool upcoming = false,
+  }) {
     final event = group.primary;
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
@@ -136,7 +140,7 @@ class DashboardScreen extends StatelessWidget {
                             if (event.data['verification'] == 'UNVERIFIED')
                               'Niezweryfikowany',
                           ] else ...[
-                            visual.label,
+                            upcoming ? 'Zapowiedziane' : visual.label,
                             safetySourceLabel(event),
                           ],
                         ].join(' · '),
@@ -146,7 +150,9 @@ class DashboardScreen extends StatelessWidget {
                       Text(event.title, style: text.titleMedium),
                       const SizedBox(height: 4),
                       Text(
-                        safetyEventTimeLabel(event),
+                        upcoming
+                            ? 'Od ${stamp(event.data['validFrom'])} do ${stamp(event.data['validTo'])}'
+                            : safetyEventTimeLabel(event, now),
                         style: text.bodySmall?.copyWith(
                           color: scheme.onSurfaceVariant,
                         ),
@@ -188,17 +194,81 @@ class DashboardScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
+    final imgwWarnings = (snapshot?.events ?? events).where((event) {
+      return event.sources.any((source) => source['id'] == 'IMGW_METEO') &&
+          event.data['officialWarning'] == true &&
+          event.data['verification'] == 'CONFIRMED' &&
+          event.data['isDemo'] != true &&
+          event.data['messageContext'] == 'ACTUAL' &&
+          !safetyEventIsHistorical(event, now);
+    });
+    bool startsLater(SafetyEvent event) =>
+        DateTime.tryParse(
+          event.data['validFrom']?.toString() ?? '',
+        )?.isAfter(now) ==
+        true;
+    final upcoming = groupSafetyEventsForDashboard(
+      imgwWarnings.where(
+        (event) => event.areas.contains(region) && startsLater(event),
+      ),
+    );
+    final point = localityLabel == null ? null : localityCoordinates;
+    final candidates = {
+      if (point != null)
+        for (final event in imgwWarnings)
+          if (event.data['areaPrecision'] == 'PROVINCE_SUBSET' &&
+              safetyEventIsSignificant(event, now) &&
+              !startsLater(event))
+            event: mapEventTerytCodes(event),
+    };
+    return FutureBuilder<ImgwWarningAreas>(
+      future: candidates.isEmpty ? null : ImgwWarningAreas.load,
+      builder: (context, areas) {
+        final matching = point == null
+            ? const <String>{}
+            : areas.data?.withinRadius(
+                    latitude: point.latitude,
+                    longitude: point.longitude,
+                    radiusKm: 20,
+                    codes: candidates.values.expand((codes) => codes),
+                  ) ??
+                  const <String>{};
+        return _buildDashboard(
+          context,
+          now,
+          [
+            for (final entry in candidates.entries)
+              if (entry.value.any(matching.contains)) entry.key,
+          ],
+          upcoming,
+          candidates.isNotEmpty && areas.data == null,
+        );
+      },
+    );
+  }
+
+  Widget _buildDashboard(
+    BuildContext context,
+    DateTime now,
+    List<SafetyEvent> localImgw,
+    List<SafetyEventDisplayGroup> upcoming,
+    bool imgwScopeUnresolved,
+  ) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final national = snapshot?.data['nationalStatus'];
     final nationalFresh =
         online && (snapshot?.freshAt(now, national: true) ?? false);
-    final localFresh = online && dashboardAroundFresh(localityAround, now);
+    final localFresh =
+        online &&
+        !imgwScopeUnresolved &&
+        dashboardAroundFresh(localityAround, now);
     final hasLocality = localityLabel != null;
     final selectedEvents = hasLocality
         ? [
             ...?localityAround?.nearbyEvents.map((item) => item.event),
             ...?localityAround?.regionalEvents,
+            ...localImgw,
           ]
         : events;
     final activeEvents =
@@ -219,6 +289,9 @@ class DashboardScreen extends StatelessWidget {
     ]);
     final visibleNotices = notices.take(
       active.length >= 3 ? 0 : 3 - active.length,
+    );
+    final visibleUpcoming = upcoming.take(
+      (3 - active.length - notices.length).clamp(0, 3),
     );
     final local = {
       'hazardLevel': activeEvents.isEmpty
@@ -396,11 +469,20 @@ class DashboardScreen extends StatelessWidget {
                     (group) => _alertSummary(context, group, now),
                   ),
                 ],
-                if (active.length + notices.length > 3)
+                if (visibleUpcoming.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text('Zapowiedziane w województwie', style: text.titleMedium),
+                  const SizedBox(height: 6),
+                  ...visibleUpcoming.map(
+                    (group) =>
+                        _alertSummary(context, group, now, upcoming: true),
+                  ),
+                ],
+                if (active.length + notices.length + upcoming.length > 3)
                   TextButton(
                     onPressed: onOpenAlerts,
                     child: Text(
-                      'Zobacz wszystkie (${active.length + notices.length})',
+                      'Zobacz wszystkie (${active.length + notices.length + upcoming.length})',
                     ),
                   ),
               ],

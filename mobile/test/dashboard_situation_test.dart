@@ -4,6 +4,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:bezpieczna_polska/main.dart';
+import 'package:bezpieczna_polska/imgw_warning_areas.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -197,6 +198,107 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Polska'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Start resolves county IMGW coverage and distinguishes upcoming warnings',
+    (tester) async {
+      tester.view.physicalSize = const Size(440, 1500);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final now = DateTime.now();
+      final before = now.subtract(const Duration(hours: 1));
+      final next = now.add(const Duration(hours: 1));
+      final later = now.add(const Duration(hours: 2));
+      SafetyEvent imgw(
+        String title,
+        String code,
+        DateTime start,
+        DateTime end,
+      ) =>
+          warning(
+              id: code,
+              title: title,
+              sourceId: 'IMGW_METEO',
+              sourceName: 'IMGW',
+              validTo: end.toIso8601String(),
+            )
+            ..data.addAll({
+              'areaPrecision': 'PROVINCE_SUBSET',
+              'locationText': 'TERYT: $code',
+              'lifecycle': start.isAfter(now) ? 'SCHEDULED' : 'ACTIVE',
+              'validFrom': start.toIso8601String(),
+            });
+      final local = imgw('Marznące opady w mieście', '0461', before, next);
+      final neighbouring = imgw(
+        'Śnieg w powiecie bydgoskim',
+        '0403',
+        before,
+        next,
+      );
+      final away = imgw('Wiatr poza promieniem', '0406', before, next);
+      final expired = imgw('Zakończone opady', '0461', before, now);
+      expired.data['id'] = 'expired-city';
+      final scheduled = imgw('Zapowiedź opadów śniegu', '0414', next, later);
+      final current = Snapshot.parse(
+        jsonEncode({
+          ...snapshot(now).data,
+          'events': [
+            local,
+            neighbouring,
+            away,
+            expired,
+            scheduled,
+          ].map((event) => event.data).toList(),
+        }),
+      );
+      String? opened;
+      await tester.runAsync(() async {
+        await ImgwWarningAreas.load;
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: DashboardScreen(
+              snapshot: current,
+              events: current.alertEvents,
+              localityAround: around(now),
+              offlinePackage: null,
+              online: true,
+              loading: false,
+              backgroundSync: false,
+              region: '04',
+              localityLabel: 'Bydgoszcz',
+              localityCoordinates: (latitude: 53.1235, longitude: 18.0084),
+              error: null,
+              onRefresh: () async {},
+              onChooseLocality: () {},
+              onOpenAlerts: () {},
+              onOpenSecurityLevels: () {},
+              onOpenEvent: (event) => opened = event.id,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+      expect(find.text('Aktywne komunikaty: 2'), findsOneWidget);
+      expect(find.text(local.title), findsOneWidget);
+      expect(find.text(neighbouring.title), findsOneWidget);
+      expect(find.text(away.title), findsNothing);
+      expect(find.text(expired.title), findsNothing);
+      expect(find.text('Zapowiedziane w województwie'), findsOneWidget);
+      expect(
+        find.text(
+          'Od ${stamp(scheduled.data['validFrom'])} do ${stamp(scheduled.data['validTo'])}',
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(scheduled.title));
+      expect(opened, scheduled.id);
     },
   );
 
