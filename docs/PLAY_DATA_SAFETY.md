@@ -11,6 +11,7 @@ w Play. Formularz nie opisuje tylko ostatniej wersji.
 | Urządzenie lub inne identyfikatory | InstallationId, FCM token, Firebase Installations | Funkcjonalność push; trwałe na backendzie | SDK może generować identyfikatory przed zgodą na powiadomienia; nie deklarować automatycznie opcjonalności |
 | Nazwy obserwowanych miejsc / inne treści użytkownika | `label` w liście push locations | Rozpoznanie zapisanych miejsc; trwałe przy kategorii push | Nazwa może zawierać adres lub dane osobowe; ustalić kategorię według rzeczywistego zastosowania |
 | Interakcje i diagnostyka | Preferencje kategorii, rejestracja, wersja/platforma, kolejka wysyłek, metryki API | Funkcjonalność i bezpieczeństwo | Zakres logów produkcyjnych i danych SDK; brak Crashlytics nie oznacza braku wszelkiej diagnostyki |
+| Dane połączenia z PSE | `fetchPseEnergy` w otwartej zakładce Energia | Wyświetlanie danych krajowych. PSE otrzymują IP i dane żądania HTTPS | Sposób przetwarzania danych połączenia przez PSE i jego klasyfikacja w Play |
 | Dane wyłącznie lokalne | Ustawienia wyglądu, lokalny cache/offline | Nie są same w sobie zbieraniem poza urządzeniem | Sprawdzić wszystkie wywołania sieciowe i dostawców; allowBackup=false nie wyklucza wszystkich transferów OEM |
 
 Nie deklarować „nie zbieramy danych”. Pseudonimowy installationId nadal może

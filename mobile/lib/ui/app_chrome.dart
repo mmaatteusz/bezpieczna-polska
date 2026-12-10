@@ -28,7 +28,15 @@ class SafetyAppBar extends StatelessWidget implements PreferredSizeWidget {
               ),
             ],
           )
-        : Text(const ['Bezpieczna Polska', 'Mapa', 'Alerty', 'Więcej'][page]),
+        : Text(
+            const [
+              'Bezpieczna Polska',
+              'Mapa',
+              'Alerty',
+              'Energia',
+              'Więcej',
+            ][page],
+          ),
     actions: [
       Padding(
         padding: const EdgeInsets.only(right: 12),
@@ -82,6 +90,11 @@ class SafetyTabBar extends StatelessWidget {
           icon: Icon(Icons.notifications_none_rounded),
           selectedIcon: Icon(Icons.notifications_rounded),
           label: 'Alerty',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.bolt_outlined),
+          selectedIcon: Icon(Icons.bolt_rounded),
+          label: 'Energia',
         ),
         NavigationDestination(
           icon: Icon(Icons.more_horiz_rounded),

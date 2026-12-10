@@ -49,7 +49,9 @@ class PrivacyScreen extends StatelessWidget {
           'Mapy i nawigacja\n'
           'Mapa online pobiera dane od dostawcy podkładu. Dostawca otrzymuje '
           'adres IP i żądania dotyczące oglądanego obszaru. Wybranie nawigacji '
-          'przekazuje punkt docelowy zewnętrznej aplikacji mapowej.',
+          'przekazuje punkt docelowy zewnętrznej aplikacji mapowej. '
+          'Po otwarciu zakładki Energia urządzenie pobiera dane krajowe od PSE. '
+          'PSE otrzymują adres IP połączenia.',
         ),
         const SizedBox(height: 16),
         const Text(

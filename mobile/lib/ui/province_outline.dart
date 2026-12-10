@@ -9,13 +9,19 @@ import '../model.dart';
 class ProvinceOutline extends StatelessWidget {
   final String? region;
 
-  const ProvinceOutline({super.key, required this.region});
+  final Size size;
+
+  const ProvinceOutline({
+    super.key,
+    required this.region,
+    this.size = const Size(116, 104),
+  });
 
   @override
   Widget build(BuildContext context) => ExcludeSemantics(
     child: SizedBox(
-      width: 116,
-      height: 104,
+      width: size.width,
+      height: size.height,
       child: FutureBuilder<Map<String, Path>>(
         future: rootBundle.loadStructuredData(
           'assets/poland_voivodeships_min.geojson',
