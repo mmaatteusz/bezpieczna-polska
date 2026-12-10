@@ -14,10 +14,11 @@ Dynamic group `bp-backup-vm` ma obejmować dokładnie jedną instancję:
 instance.id = 'OCID_INSTANCJI'
 ```
 
-Nadaj jej wyłącznie tworzenie i sprawdzanie obiektów w tym buckecie:
+Nadaj jej wyłącznie tworzenie i sprawdzanie obiektów oraz odczyt ustawień tego bucketu:
 
 ```text
 Allow dynamic-group bp-backup-vm to manage objects in compartment id OCID_COMPARTMENT where all {target.bucket.name='bezpieczna-polska-backups', any {request.permission='OBJECT_CREATE', request.permission='OBJECT_INSPECT'}}
+Allow dynamic-group bp-backup-vm to read buckets in compartment id OCID_COMPARTMENT where all {target.bucket.name='bezpieczna-polska-backups', request.permission='BUCKET_READ'}
 ```
 
 Dla domen IAM może być wymagane kwalifikowanie nazwy dynamic group domeną.
@@ -33,6 +34,7 @@ pierwszego testu. Nie obiecujemy bezpłatności bez sprawdzenia limitów tenancj
 
 Skopiuj `infra/oracle/backup-object-storage.json.example` do
 `/etc/bezpieczna-polska/backup-object-storage.json` i uzupełnij namespace.
+OCI Object Storage szyfruje obiekty w spoczynku. Jeśli bucket używa własnego klucza OCI Vault, wpisz jego OCID jako `expectedKmsKeyId`. Uploader wymaga prywatnego bucketu i zgodności wskazanego klucza.
 Następnie jako root uruchom `infra/oracle/install-backup-upload.sh`.
 SDK OCI korzysta z instance principals; nie tworzymy klucza API ani GitHub Secrets.
 
@@ -48,6 +50,7 @@ Nie traktuj samego aktywnego timera jako dowodu poprawnego backupu.
 
 Przed cutoverem pobierz dump i checksum z bucketu, sprawdź SHA256 i wykonaj
 restore drill na pobranej kopii. Nie zastępuj tego testem oryginalnego lokalnego pliku.
+Przekaż pobrany dump i towarzyszący mu plik `.sha256` do `sudo /usr/local/sbin/bp-restore-drill /ścieżka/do/kopii.dump`. Skrypt używa tymczasowej bazy i odnotowuje datę udanego odtworzenia w metrykach administracyjnych.
 Monitoruj niepowodzenia joba i wiek ostatniej poprawnej zdalnej kopii.
 
 ## Odtworzenie dostępu i release

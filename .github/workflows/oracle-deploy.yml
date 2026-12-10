@@ -31,6 +31,8 @@ on:
 
 permissions:
   contents: read
+  actions: read
+  attestations: read
 
 concurrency:
   group: oracle-candidate-deploy
@@ -38,22 +40,22 @@ concurrency:
 
 jobs:
   deploy:
+    environment: oracle-production
     runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
       TARGET_SHA: ${{ inputs.target_sha }}
       API_BASE_URL: ${{ inputs.api_base_url }}
-      ORACLE_SSH_HOST: ${{ secrets.ORACLE_SSH_HOST }}
-      ORACLE_SSH_USER: ${{ secrets.ORACLE_SSH_USER }}
-      ORACLE_SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_PRIVATE_KEY }}
-      ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Validate target and Oracle endpoint
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]] || { echo 'target_sha must be an exact lowercase commit SHA' >&2; exit 1; }
@@ -62,39 +64,34 @@ jobs:
           git cat-file -e "${TARGET_SHA}^{commit}"
           git merge-base --is-ancestor "$TARGET_SHA" origin/main || { echo 'Target SHA is not on main' >&2; exit 1; }
           git checkout --detach "$TARGET_SHA"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/production-release.yml/runs?head_sha=${TARGET_SHA}&event=push&branch=main&status=success" |
+            jq -e --arg sha "$TARGET_SHA" --arg repo "$GITHUB_REPOSITORY" \
+            '.workflow_runs | any(.head_sha==$sha and .head_branch=="main" and .event=="push" and
+             .conclusion=="success" and .head_repository.full_name==$repo and .path==".github/workflows/production-release.yml")'
+          git ls-tree -r --full-tree HEAD backend infra/oracle > "$RUNNER_TEMP/oracle-source.manifest"
+          gh attestation verify "$RUNNER_TEMP/oracle-source.manifest" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/production-release.yml" \
+            --source-ref refs/heads/main --source-digest "$TARGET_SHA" --deny-self-hosted-runners
 
-      - name: Require SSH deployment secrets
+      - name: Deploy exact SHA using the VM's trusted source
         shell: bash
+        env:
+          ORACLE_SSH_HOST: ${{ secrets.ORACLE_SSH_HOST }}
+          ORACLE_SSH_USER: ${{ secrets.ORACLE_SSH_USER }}
+          ORACLE_SSH_PRIVATE_KEY: ${{ secrets.ORACLE_SSH_PRIVATE_KEY }}
+          ORACLE_SSH_KNOWN_HOSTS: ${{ secrets.ORACLE_SSH_KNOWN_HOSTS }}
         run: |
           set -euo pipefail
           for name in ORACLE_SSH_HOST ORACLE_SSH_USER ORACLE_SSH_PRIVATE_KEY ORACLE_SSH_KNOWN_HOSTS; do
             [[ -n "${!name}" ]] || { echo "Missing GitHub secret: $name" >&2; exit 1; }
           done
-
-      - name: Package exact release
-        shell: bash
-        run: |
-          set -euo pipefail
-          tar --exclude='.git' -czf "/tmp/bp-release-${TARGET_SHA}.tgz" backend infra/oracle
-
-      - name: Configure pinned SSH trust
-        shell: bash
-        run: |
-          set -euo pipefail
-          install -d -m 0700 ~/.ssh
-          printf '%s\n' "$ORACLE_SSH_PRIVATE_KEY" > ~/.ssh/oracle
-          chmod 0600 ~/.ssh/oracle
-          printf '%s\n' "$ORACLE_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 0600 ~/.ssh/known_hosts
-
-      - name: Upload and deploy exact SHA
-        shell: bash
-        run: |
-          set -euo pipefail
-          SSH=(ssh -i ~/.ssh/oracle -o BatchMode=yes -o StrictHostKeyChecking=yes)
-          SCP=(scp -i ~/.ssh/oracle -o BatchMode=yes -o StrictHostKeyChecking=yes)
-          "${SCP[@]}" "/tmp/bp-release-${TARGET_SHA}.tgz" "${ORACLE_SSH_USER}@${ORACLE_SSH_HOST}:/tmp/bp-release-${TARGET_SHA}.tgz"
-          "${SSH[@]}" "${ORACLE_SSH_USER}@${ORACLE_SSH_HOST}"             "sudo /usr/local/sbin/bp-deploy-release '${TARGET_SHA}' '/tmp/bp-release-${TARGET_SHA}.tgz'"
+          umask 077
+          ssh_dir="$(mktemp -d "$RUNNER_TEMP/oracle-ssh.XXXXXXXX")"
+          trap 'rm -rf -- "$ssh_dir"' EXIT
+          printf '%s\n' "$ORACLE_SSH_PRIVATE_KEY" > "$ssh_dir/key"
+          printf '%s\n' "$ORACLE_SSH_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+          ssh -i "$ssh_dir/key" -o "UserKnownHostsFile=$ssh_dir/known_hosts" -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -- "${ORACLE_SSH_USER}@${ORACLE_SSH_HOST}" "sudo -n /usr/local/sbin/bp-deploy-release '${TARGET_SHA}'"
 
       - name: Verify external health and deployed identity
         shell: bash

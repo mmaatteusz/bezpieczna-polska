@@ -15,6 +15,7 @@ Jedna maszyna `VM.Standard.A1.Flex` w home region:
 - API budowane z istniejącego `backend/Dockerfile`,
 - kontener API uruchamiany przez systemd z `--network host`,
 - API nasłuchuje wyłącznie na `127.0.0.1:8080`,
+- operacje administracyjne nasłuchują na `127.0.0.1:8081` i są dostępne przez tunel zaufanego operatora,
 - PostgreSQL nasłuchuje wyłącznie na `127.0.0.1:5432`,
 - Nginx wystawia tylko 80/443,
 - TLS przez Certbot,
@@ -29,7 +30,7 @@ Security List / NSG:
 - TCP 80: publicznie,
 - TCP 443: publicznie,
 - NIE otwierać TCP 5432,
-- NIE otwierać TCP 8080.
+- NIE otwierać TCP 8080 ani 8081.
 
 UFW na VM jest konfigurowany przez `bootstrap-host.sh`, ale reguły OCI nadal trzeba ustawić w konsoli.
 
@@ -41,9 +42,9 @@ Po uruchomieniu kandydata Oracle użyj także manualnego workflow `Compare basel
 
 1. Utwórz VM A1 z Ubuntu ARM64.
 2. Sklonuj repo lub wgraj katalog `infra/oracle`.
-3. Uruchom:
+3. Utwórz dedykowane konto CI `bp-deploy` z własnym kluczem SSH, bez grup administracyjnych. Uruchom:
    ```bash
-   sudo BP_DEPLOY_USER=ubuntu bash infra/oracle/bootstrap-host.sh
+   sudo BP_DEPLOY_USER=bp-deploy bash infra/oracle/bootstrap-host.sh
    ```
 4. Utwórz bazę:
    ```bash
@@ -55,11 +56,17 @@ Po uruchomieniu kandydata Oracle użyj także manualnego workflow `Compare basel
    sudo bash infra/oracle/enable-tls.sh api.twojadomena.pl admin@twojadomena.pl
    ```
 7. Wyeksportuj źródłową bazę przez `export-source-database.sh`, przenieś dump na Oracle i wykonaj kontrolowany restore przez `restore-source-database.sh`.
-8. Wdróż konkretny commit przez `deploy-release.sh` lub manualny workflow Oracle.
+8. Skonfiguruj chronione środowisko GitHub `oracle-production` dla gałęzi `main` i przenieś do niego klucz wdrożeniowy. Workflow Oracle weryfikuje atestację manifestu dla commita z udanej bramki wydania. Pomocnik na VM niezależnie sprawdza bramkę i pobiera dokładny commit z kanonicznego repozytorium.
+
+### Aktualizacja istniejącej instalacji
+
+Przećwicz zmianę na VM z oddzielną bazą i testowymi sekretami. Przed pierwszym wdrożeniem tym mechanizmem administrator musi zainstalować aktualne skrypty i usługę z zaufanej kopii przez bootstrap, wskazać nowe konto CI i usunąć poprzedni dostęp starego klucza CI. Oddzielny dostęp operatora pozostaje potrzebny do rollbacku i logów. Skonfiguruj bieżący vhost Nginx zgodnie z szablonem, zachowując konfigurację certyfikatów, i zweryfikuj konfigurację przed przeładowaniem. Po starcie sprawdź `bp-oracle-audit`.
+
+Administracja używa `ADMIN_TOKEN` do zapisu oraz odrębnego `ADMIN_METRICS_TOKEN` do metryk. Brak tego drugiego blokuje odczyt metryk. Otwórz tunel z konta operatora do portu 8081 i ustaw `API_BASE_URL=http://127.0.0.1:8081` w skrypcie importu. Publiczny adres API nie jest już adresem do operacji administracyjnych.
 
 ### Wdrożenie z terminala VM przy ograniczonym SSH
 
-Jeśli SSH jest dostępne wyłącznie z adresu administracyjnego, runner GitHub może nie mieć dostępu. Na istniejącej VM uruchom `bash infra/oracle/deploy-from-github.sh <dokładny SHA z main>` z lokalnej kopii repozytorium. Skrypt pobiera kod wskazanego commita, używa zainstalowanego `bp-deploy-release` i sprawdza zewnętrzne `/health` oraz `/ready`. Nie zmienia reguł sieci ani sekretów. Wynik `ORACLE_DEPLOY_PASS` potwierdza zgodność commita, wersji i gotowość bazy.
+Jeśli SSH jest dostępne wyłącznie z adresu administracyjnego, użyj zaufanej sesji na VM. Po aktualizacji pomocnika uruchom `bash infra/oracle/deploy-from-github.sh <dokładny SHA z main>` z lokalnej kopii repozytorium. Pomocnik na VM pobiera commit po potwierdzeniu udanej bramki. Wynik `ORACLE_DEPLOY_PASS` potwierdza SHA i gotowość bazy na publicznym API.
 
 Do wznowienia publikacji bety po takim wdrożeniu wybierz `Publish Android beta` → `Run workflow`, gałąź `main`, SHA wdrożonego commita, ID jego udanego main/push builda `Build preview APK and offline regression` i `verified-backend`. Weryfikacja nie korzysta z SSH; bada działający backend oraz jego pełny kontrakt API. Opcja `testing-apk` publikuje wyłącznie testowy APK z jawnie podanym stanem backendu. Istniejące wydania nie są nadpisywane.
 9. Wykonaj testy `/health`, `/ready`, źródeł oraz restore drill.

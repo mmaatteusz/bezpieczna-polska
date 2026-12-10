@@ -29,40 +29,31 @@ Color neptunMarkerAccent(String type) => switch (type) {
   _ => const Color(0xffa7b9c8),
 };
 
-/// Group overlapping icons around an existing marker position.
-/// The first index in each group is its anchor on the map.
-List<List<int>> neptunMarkerGroups(
-  List<Point<num>> positions,
-  double separation,
-) {
+const neptunMarkerHitRadius = 18.0;
+
+/// Keep grouped markers at a source position. The touch area surrounds the
+/// visible 29-pixel badge and sets the spacing between separate icons.
+List<List<int>> neptunMarkerGroups(List<Point> positions, double pixelRatio) {
   final groups = <List<int>>[];
-  final anchors = <(int, int), List<int>>{};
-  final separationSquared = separation * separation;
+  final spacing = 2 * neptunMarkerHitRadius * pixelRatio;
   for (var index = 0; index < positions.length; index++) {
-    final point = positions[index];
-    if (!point.x.isFinite || !point.y.isFinite) continue;
-    final x = (point.x / separation).floor();
-    final y = (point.y / separation).floor();
-    int? closest;
-    var closestDistance = separationSquared;
-    for (var column = x - 1; column <= x + 1; column++) {
-      for (var row = y - 1; row <= y + 1; row++) {
-        for (final group in anchors[(column, row)] ?? const <int>[]) {
-          final distance = positions[groups[group].first].squaredDistanceTo(
-            point,
-          );
-          if (distance < closestDistance) {
-            closest = group;
-            closestDistance = distance.toDouble();
-          }
-        }
+    final position = positions[index];
+    List<int>? nearest;
+    var closest = spacing * spacing;
+    for (final group in groups) {
+      final anchor = positions[group.first];
+      final dx = position.x - anchor.x;
+      final dy = position.y - anchor.y;
+      final distanceSquared = dx * dx + dy * dy;
+      if (distanceSquared < closest) {
+        nearest = group;
+        closest = distanceSquared.toDouble();
       }
     }
-    if (closest == null) {
-      (anchors[(x, y)] ??= []).add(groups.length);
+    if (nearest == null) {
       groups.add([index]);
     } else {
-      groups[closest].add(index);
+      nearest.add(index);
     }
   }
   return groups;
@@ -118,15 +109,16 @@ class _MarkerPainter extends CustomPainter {
     canvas.save();
     canvas.scale(size.width / 40, size.height / 40);
 
-    final count = this.count;
     final accent = count == null
         ? neptunMarkerAccent(type)
         : const Color(0xfff4ad53);
     final paint = Paint()..color = accent;
-    final inset = count == null ? 5.5 : 2.5;
-    final badge = RRect.fromRectAndRadius(
-      Rect.fromLTRB(inset, inset, 40 - inset, 40 - inset),
-      Radius.circular(count == null ? 9 : 17.5),
+    final badge = RRect.fromLTRBR(
+      5.5,
+      5.5,
+      34.5,
+      34.5,
+      const Radius.circular(9),
     );
     canvas.drawRRect(
       badge.shift(const Offset(0, 1)),
@@ -151,24 +143,6 @@ class _MarkerPainter extends CustomPainter {
         ..color = accent,
     );
 
-    if (count != null) {
-      final label = TextPainter(
-        text: TextSpan(
-          text: '$count',
-          style: TextStyle(
-            color: Colors.white,
-            fontSize: count < 1000 ? 16 : 12,
-            fontWeight: FontWeight.w700,
-          ),
-        ),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      label.paint(canvas, Offset(20 - label.width / 2, 20 - label.height / 2));
-      label.dispose();
-      canvas.restore();
-      return;
-    }
-
     final glyph = Paint()..color = const Color(0xfffbfcff);
     final stroke = Paint()
       ..color = glyph.color
@@ -178,6 +152,24 @@ class _MarkerPainter extends CustomPainter {
       ..strokeCap = StrokeCap.round;
     final detail = Paint()..color = accent;
     const center = Offset(20, 20);
+
+    if (count case final value?) {
+      final label = TextPainter(
+        text: TextSpan(
+          text: '$value',
+          style: TextStyle(
+            fontSize: value < 100 ? 16 : 11,
+            fontWeight: FontWeight.w700,
+            color: glyph.color,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      label.paint(canvas, center - Offset(label.width / 2, label.height / 2));
+      label.dispose();
+      canvas.restore();
+      return;
+    }
 
     if (type == 'history-direction') {
       canvas.drawPath(

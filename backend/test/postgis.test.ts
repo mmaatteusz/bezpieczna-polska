@@ -27,6 +27,9 @@ test('PostGIS migration, SRID, GiST, bbox and geometry/payload atomicity', {skip
   try{
    const layer=(await app.inject('/v1/layers/events.geojson?regionId=PL&bbox=20,50,21,51')).json();
    assert.ok(layer.features.some((f:{id:string})=>f.id===e.id));
+   const mobile=await app.inject(`/v1/snapshot?mode=mobile&regionId=${e.regions[0]}`);
+   assert.equal(mobile.statusCode,200);
+   assert.ok(mobile.json().events.some((fixture:{id:string})=>fixture.id===e.id));
   }finally{await app.close();}
   // A self-intersecting polygon passes structural JSON validation, but PostGIS
   // rejects it. The first valid item in the same batch must also roll back.

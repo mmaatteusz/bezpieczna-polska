@@ -55,3 +55,18 @@ test('mobile snapshot bounds national history and ships incident reports once',a
   assert.equal(payload.incidents[0].reports,undefined);
  }finally{await app.close();await db.close();}
 });
+
+test('public timeline hides operator notes and preserves the public correction',async()=>{
+ const db=openDb(undefined,':memory:'),store=new Store(db);
+ await store.init();
+ await store.put({...event,correction:'Komunikat publiczny'},'operator','Notatka wewnętrzna operatora');
+ const app=await buildApp(store);
+ try{
+  const response=await app.inject('/v1/events/test-1/timeline');
+  assert.equal(response.statusCode,200);
+  const [revision]=response.json();
+  assert.equal(revision.payload.correction,'Komunikat publiczny');
+  assert.equal(revision.reason,'Aktualizacja zweryfikowana przez operatora.');
+  assert.equal((await store.timeline(event.id))[0].reason,'Notatka wewnętrzna operatora');
+ }finally{await app.close();await db.close();}
+});

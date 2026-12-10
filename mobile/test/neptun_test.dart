@@ -238,28 +238,20 @@ void main() {
     }
   });
 
-  test(
-    'NEPTUN groups colliding icons and separates them as zoom increases',
-    () {
-      const points = [
-        Point(40, 90),
-        Point(63, 90),
-        Point(40, 90),
-        Point(114, 90),
-      ];
-      expect(neptunMarkerGroups(points, 48), [
-        [0, 1, 2],
-        [3],
-      ]);
-
-      final zoomed = [for (final point in points) point * 4];
-      expect(neptunMarkerGroups(zoomed, 48), [
-        [0, 2],
-        [1],
-        [3],
-      ]);
-    },
-  );
+  test('NEPTUN keeps close icons grouped and separates visible badges', () {
+    const positions = [Point(0, 0), Point(0, 0), Point(20, 0), Point(38, 0)];
+    const grouped = [
+      [0, 1, 2],
+      [3],
+    ];
+    expect(neptunMarkerGroups(positions, 1), grouped);
+    expect(neptunMarkerGroups([for (final p in positions) p * 3], 3), grouped);
+    expect(neptunMarkerGroups([for (final p in positions) p * 2], 1), [
+      [0, 1],
+      [2],
+      [3],
+    ]);
+  });
 
   test('NEPTUN pulse expands and fades within a fixed ring', () {
     final start = neptunMarkerPulse(Duration.zero);
@@ -323,9 +315,10 @@ void main() {
   test('NEPTUN map tap resolves the live threat behind a threat symbol', () {
     final data = NeptunData.parse(fixture(now));
     final feature = (data.live['map']['features'] as List).first;
-    final threat = neptunThreatsForFeatures(data, [feature]).single;
+    final threat = neptunThreatForFeature(data, feature);
 
-    expect(threat['id'], 'trk-live-1');
+    expect(threat, isNotNull);
+    expect(threat!['id'], 'trk-live-1');
     expect(threat['title'], 'FPV / dron');
     expect(neptunTypeLabel(threat['type'] as String), 'FPV / dron');
     expect(neptunMapIconId('fpv'), 'neptun-icon-fpv');
@@ -333,34 +326,12 @@ void main() {
     expect(neptunMapIconId('unknown'), 'neptun-icon-unknown');
     expect(neptunMapIconId('future-type'), 'neptun-icon-unknown');
     expect(
-      neptunThreatsForFeatures(data, [
-        {
-          'properties': {'threatId': 'missing'},
-        },
-        const <String, dynamic>{},
-      ]),
-      isEmpty,
+      neptunThreatForFeature(data, {
+        'properties': {'threatId': 'missing'},
+      }),
+      isNull,
     );
-  });
-
-  test('NEPTUN cluster tap resolves every member once', () {
-    final input = fixture(now);
-    final threats = input['live']['threats'] as List;
-    input['live']['threats'] = [
-      ...threats,
-      {...threats.first as Map, 'id': 'trk-live-2'},
-    ];
-    final data = NeptunData.parse(input);
-    final cluster = {
-      'properties': {
-        'threatId': 'trk-live-1',
-        'threatIds': ['trk-live-1', 'trk-live-2', 'missing'],
-      },
-    };
-    expect(
-      neptunThreatsForFeatures(data, [cluster, cluster]).map((t) => t['id']),
-      ['trk-live-1', 'trk-live-2'],
-    );
+    expect(neptunThreatForFeature(data, const <String, dynamic>{}), isNull);
   });
 
   test(

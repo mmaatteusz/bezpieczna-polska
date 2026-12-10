@@ -41,6 +41,14 @@ def upload(client, namespace, bucket, object_name, path):
         raise ValueError("Remote backup verification failed")
 
 
+def verify_bucket(client, namespace, bucket, expected_kms_key_id=None):
+    settings = client.get_bucket(namespace, bucket).data
+    if settings.public_access_type != "NoPublicAccess":
+        raise ValueError("Backup bucket must be private")
+    if expected_kms_key_id and settings.kms_key_id != expected_kms_key_id:
+        raise ValueError("Backup bucket uses a different Vault key")
+
+
 def main():
     if os.geteuid() != 0 or len(sys.argv) != 4:
         raise ValueError("Run as root with dump, checksum and metadata paths")
@@ -67,9 +75,10 @@ def main():
         {"region": config["region"]}, signer=signer,
         retry_strategy=oci.retry.DEFAULT_RETRY_STRATEGY,
         timeout=(10, 120))
+    verify_bucket(client, config["namespace"], config["bucket"], config.get("expectedKmsKeyId"))
     for path in paths:
         upload(client, config["namespace"], config["bucket"], prefix + path.name, path)
-    print("OFF_VM_UPLOAD_PASS files=3 overwrite=false")
+    print("OFF_VM_UPLOAD_PASS files=3 overwrite=false private=true encryption=oci-at-rest")
 
 
 if __name__ == "__main__":
