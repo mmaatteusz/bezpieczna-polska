@@ -586,11 +586,10 @@ void main() {
     final entries = await neptunController.queryRenderedFeatures(point, [
       'neptun-live-hit-points',
     ], null);
+    expect(entries, hasLength(1));
     expect(
-      (jsonDecode(entries.single['properties']['clusterMembers'] as String)
-              as List)
-          .toSet(),
-      {'neptun-uav', 'neptun-fpv', 'neptun-missile'},
+      jsonDecode(entries.single['properties']['clusterMembers'] as String),
+      unorderedEquals(['neptun-uav', 'neptun-fpv', 'neptun-missile']),
     );
     for (var i = 0; i < 150 && neptunController.symbols.length != 6; i++) {
       await tester.pump(const Duration(milliseconds: 200));
