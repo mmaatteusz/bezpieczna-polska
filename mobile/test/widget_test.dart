@@ -252,7 +252,7 @@ void main() {
     },
   );
 
-  testWidgets('four-tab phone layout, focused home, map and deliberate SOS', (
+  testWidgets('five-tab phone layout, focused home, map and deliberate SOS', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(390, 844);
@@ -272,7 +272,7 @@ void main() {
     expect(find.text('Istotne zagrożenia'), findsNothing);
     expect(find.text('Źródła i aktualność'), findsNothing);
     expect(find.text('Diagnostyka źródeł'), findsNothing);
-    expect(find.byType(NavigationDestination), findsNWidgets(4));
+    expect(find.byType(NavigationDestination), findsNWidgets(5));
 
     expect(find.text('Otwórz mapę'), findsOneWidget);
     expect(find.text('Wszystkie alerty'), findsOneWidget);
@@ -367,6 +367,11 @@ void main() {
       findsOneWidget,
       reason: 'Visited tabs must stay mounted instead of being torn down.',
     );
+
+    await tester.tap(find.widgetWithText(NavigationDestination, 'Energia'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bilans mocy Polski'), findsOneWidget);
+    expect(find.text('Dane PSE są chwilowo niedostępne.'), findsOneWidget);
 
     for (final label in ['Start', 'Alerty', 'Mapa', 'Więcej']) {
       await tester.tap(find.text(label).last);

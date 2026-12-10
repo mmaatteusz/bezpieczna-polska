@@ -20,6 +20,7 @@ import 'privacy_screen.dart';
 import 'app_version.dart';
 import 'screens/dashboard_screen.dart';
 import 'screens/alerts_screen.dart';
+import 'screens/energy_screen.dart';
 import 'screens/map_screen.dart';
 import 'screens/more_screen.dart';
 import 'ui/app_chrome.dart';
@@ -973,6 +974,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               : const SizedBox.shrink(),
           visitedPages.contains(2) ? _buildAlerts() : const SizedBox.shrink(),
           visitedPages.contains(3)
+              ? EnergyScreen(
+                  client: widget.repository.client,
+                  active: page == 3,
+                  openLink: openLink,
+                )
+              : const SizedBox.shrink(),
+          visitedPages.contains(4)
               ? MoreScreen(
                   repository: widget.repository,
                   snapshot: snapshot,

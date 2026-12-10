@@ -27,6 +27,8 @@ Nazwy obserwowanych miejsc mogą ujawniać dane osobiste. Nie wpisuj w nich info
 
 **Mapy i geokodowanie:** domyślny podkład pochodzi z OpenFreeMap. Dostawca map otrzymuje IP i żądania kafelków wskazujące oglądany obszar. Systemowe geokodowanie zależy od usługi dostępnej na urządzeniu, często usługi Google. Zewnętrzna aplikacja nawigacyjna otrzymuje punkt docelowy dopiero po jej otwarciu. Te usługi przetwarzają dane również na własnych zasadach.
 
+**Polskie Sieci Elektroenergetyczne (PSE):** otwarta zakładka Energia pobiera krajowe dane o produkcji i wymianie mocy bezpośrednio z serwisu PSE. PSE otrzymują adres IP i dane połączenia. Zapytanie dotyczy całej Polski i nie zawiera współrzędnych, ustawień ani identyfikatora instalacji.
+
 **Google Play i strony zewnętrzne:** sklep obsługuje dystrybucję aplikacji na swoich zasadach. Otwarcie strony źródła, tej polityki lub innego linku przekazuje dane połączenia jej dostawcy. Polityka jest publikowana w publicznym repozytorium GitHub; jej odczyt podlega również [polityce prywatności GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 Nie sprzedajemy danych użytkowników. To wydanie nie zawiera SDK reklamowego, Sentry ani własnej integracji analitycznej. Nie wyklucza to przetwarzania danych technicznych przez Androida, Google Play i wymienionych dostawców.
