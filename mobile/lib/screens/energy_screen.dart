@@ -439,8 +439,8 @@ class _FlowArrows extends CustomPainter {
       final mw = flows[entry.key];
       if (mw == null || mw == 0) continue;
       final country = entry.value.alongSize(size);
-      final inside = Offset.lerp(center, country, 0.31)!;
-      final outside = Offset.lerp(center, country, 0.72)!;
+      final inside = Offset.lerp(center, country, 0.28)!;
+      final outside = Offset.lerp(center, country, 0.54)!;
       final from = mw > 0 ? outside : inside;
       final to = mw > 0 ? inside : outside;
       final vector = to - from;
