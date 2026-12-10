@@ -901,6 +901,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   List<SafetyEvent> get events => snapshot?.alertEvents ?? [];
 
+  ({double latitude, double longitude})? get _localityCoordinates => switch ((
+    widget.repository.primaryLocationLatitude,
+    widget.repository.primaryLocationLongitude,
+  )) {
+    (final double latitude, final double longitude) => (
+      latitude: latitude,
+      longitude: longitude,
+    ),
+    _ => null,
+  };
+
   Widget _buildAlerts() {
     final usingLocalSnapshot = region == 'PL';
     final nationwide = usingLocalSnapshot ? snapshot : nationalSnapshot;
@@ -949,6 +960,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             backgroundSync: backgroundSync,
             region: region,
             localityLabel: localityLabel,
+            localityCoordinates: _localityCoordinates,
             error: error,
             onRefresh: startupSync,
             onChooseLocality: chooseLocality,
