@@ -37,20 +37,50 @@ class ImgwWarningAreas {
     return ImgwWarningAreas._(areas);
   }
 
+  String? containingLocation({
+    required double latitude,
+    required double longitude,
+    required Iterable<String> codes,
+  }) {
+    final point = Offset(longitude, latitude);
+    // The overview polygons have simplified boundaries. Only assign the
+    // location if a small buffer also fits entirely inside the same area.
+    final buffer = Path()..addOval(_localBounds(point, 0.5));
+    final candidates = codes.toSet().toList()
+      ..sort((a, b) => b.length.compareTo(a.length));
+    for (final code in candidates) {
+      final area = _areas[code];
+      if (area != null &&
+          area.contains(point) &&
+          Path.combine(
+            PathOperation.difference,
+            buffer,
+            area,
+          ).getBounds().isEmpty) {
+        return code;
+      }
+    }
+    return null;
+  }
+
+  static Rect _localBounds(Offset center, double radiusKm) {
+    // Approximate a local circle in WGS84 degrees on the overview boundaries.
+    const kmPerDegree = 111.2;
+    return Rect.fromCenter(
+      center: center,
+      width: 2 * radiusKm / (kmPerDegree * math.cos(center.dy * math.pi / 180)),
+      height: 2 * radiusKm / kmPerDegree,
+    );
+  }
+
   Set<String> withinRadius({
     required double latitude,
     required double longitude,
     required double radiusKm,
     required Iterable<String> codes,
   }) {
-    // Approximate a local circle in WGS84 degrees on the overview boundaries.
-    const kmPerDegree = 111.2;
     final center = Offset(longitude, latitude);
-    final bounds = Rect.fromCenter(
-      center: center,
-      width: 2 * radiusKm / (kmPerDegree * math.cos(latitude * math.pi / 180)),
-      height: 2 * radiusKm / kmPerDegree,
-    );
+    final bounds = _localBounds(center, radiusKm);
     final circle = Path()..addOval(bounds);
     return {
       for (final code in codes.toSet())

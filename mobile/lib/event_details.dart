@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 
+import 'map_layers.dart' show mapEventTerytCodes;
 import 'model.dart';
 import 'ui/safety_event_card.dart';
+import 'ui/teryt_warning_scope.dart';
 
 class EventDetailsPage extends StatefulWidget {
   final SafetyEvent event;
@@ -87,6 +89,8 @@ class _EventDetailsPageState extends State<EventDetailsPage> {
   Widget build(BuildContext context) {
     final e = widget.event;
     final instructions = e.instructions;
+    final teryt = mapEventTerytCodes(e);
+    final repository = widget.repository;
     final theme = Theme.of(context);
     final visual = safetyEventAppearance(context, e);
     return Scaffold(
@@ -208,11 +212,25 @@ class _EventDetailsPageState extends State<EventDetailsPage> {
           Text(
             'Publikacja: ${e.data['publishedAt'] == null ? (e.data['publicationDate'] ?? 'Nie podano') : stamp(e.data['publishedAt'])}',
           ),
-          if (e.data['locationText'] != null)
+          if (teryt.isEmpty && e.data['locationText'] != null)
             Text('Obszar według źródła: ${e.data['locationText']}'),
           Text('Pobrano: ${stamp(e.data['retrievedAt'])}'),
           Text('Od: ${stamp(e.data['validFrom'])}'),
           Text(_validityEnd(e)),
+          if (teryt.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            TerytWarningScope(
+              codes: teryt,
+              sourceText: e.data['locationText'] as String,
+              region: repository.region,
+              latitude: e.hasConflictingReports
+                  ? null
+                  : repository.primaryLocationLatitude,
+              longitude: e.hasConflictingReports
+                  ? null
+                  : repository.primaryLocationLongitude,
+            ),
+          ],
           Text('Wersja: ${e.revision}'),
           const SizedBox(height: 12),
           if (e.sources.any(
@@ -234,8 +252,9 @@ class _EventDetailsPageState extends State<EventDetailsPage> {
           if (e.reports.length > 1) ...[
             const SizedBox(height: 16),
             const Text('Komunikaty źródłowe'),
-            ...e.reports.map(
-              (report) => Card(
+            ...e.reports.map((report) {
+              final reportTeryt = mapEventTerytCodes(report);
+              return Card(
                 child: ExpansionTile(
                   title: Text(report.sources.map((s) => s['name']).join(', ')),
                   subtitle: Text(
@@ -245,12 +264,19 @@ class _EventDetailsPageState extends State<EventDetailsPage> {
                   children: [
                     Text(report.title),
                     SelectableText(report.description),
-                    Text(
-                      'Obszar: ${report.data['locationText'] ?? report.areas.map((r) => regions[r] ?? r).join(', ')}',
-                    ),
+                    if (reportTeryt.isEmpty)
+                      Text(
+                        'Obszar: ${report.data['locationText'] ?? report.areas.map((r) => regions[r] ?? r).join(', ')}',
+                      ),
                     Text(
                       'Od: ${stamp(report.data['validFrom'])} • ${_validityEnd(report)}',
                     ),
+                    if (reportTeryt.isNotEmpty)
+                      TerytWarningScope(
+                        codes: reportTeryt,
+                        sourceText: report.data['locationText'] as String,
+                        region: repository.region,
+                      ),
                     if (report.data['correction'] != null)
                       Text('Sprostowanie: ${report.data['correction']}'),
                     ...report.sources.map(
@@ -261,8 +287,8 @@ class _EventDetailsPageState extends State<EventDetailsPage> {
                     ),
                   ],
                 ),
-              ),
-            ),
+              );
+            }),
           ],
           const SizedBox(height: 20),
           Text(
