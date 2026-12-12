@@ -9,8 +9,15 @@ import '../ui/province_outline.dart';
 import '../ui/safety_event_card.dart';
 
 // A successful HTTP response does not establish freshness of upstream feeds.
-bool dashboardSourcesFresh(Snapshot? snapshot, String region, DateTime now) {
-  if (snapshot == null || !snapshot.freshAt(now)) return false;
+bool dashboardSourcesFresh(
+  Snapshot? snapshot,
+  String region,
+  DateTime now, {
+  bool national = false,
+}) {
+  if (snapshot == null || !snapshot.freshAt(now, national: national)) {
+    return false;
+  }
   final sources = (snapshot.data['sources'] as List).where((raw) {
     final source = raw as Map;
     return source['enabled'] != false &&
@@ -87,18 +94,23 @@ class DashboardScreen extends StatelessWidget {
     this.readRevisions = const {},
   });
 
-  String _freshnessLabel(DateTime now) {
+  String _freshnessLabel({
+    required bool sourcesFresh,
+    required bool aroundFresh,
+    required bool imgwScopeUnresolved,
+  }) {
     if (loading) return 'Aktualizacja…';
     if (!online && snapshot != null) return 'Ostatni zapis';
     if (backgroundSync) return 'Aktualizacja…';
     if (!online) return 'Dane bieżące niedostępne';
     if (snapshot == null) return 'Łączenie…';
-    if (!dashboardSourcesFresh(snapshot, region, now)) {
+    if (!sourcesFresh) {
       return 'Ograniczone dane źródeł';
     }
-    if (localityLabel != null && !dashboardAroundFresh(localityAround, now)) {
+    if (localityLabel != null && !aroundFresh) {
       return 'Brak świeżych danych okolicy';
     }
+    if (imgwScopeUnresolved) return 'Nie ustalono zasięgu ostrzeżeń IMGW';
     return 'Źródła ostrzeżeń aktualne';
   }
 
@@ -259,11 +271,13 @@ class DashboardScreen extends StatelessWidget {
     final text = Theme.of(context).textTheme;
     final national = snapshot?.data['nationalStatus'];
     final nationalFresh =
-        online && (snapshot?.freshAt(now, national: true) ?? false);
-    final localFresh =
         online &&
-        !imgwScopeUnresolved &&
-        dashboardAroundFresh(localityAround, now);
+        (national?['hazardLevel'] == 'NO_ACTIVE_WARNINGS'
+            ? dashboardSourcesFresh(snapshot, 'PL', now, national: true)
+            : snapshot?.freshAt(now, national: true) ?? false);
+    final sourcesFresh = dashboardSourcesFresh(snapshot, region, now);
+    final aroundFresh = online && dashboardAroundFresh(localityAround, now);
+    final localFresh = aroundFresh && sourcesFresh && !imgwScopeUnresolved;
     final hasLocality = localityLabel != null;
     final selectedEvents = hasLocality
         ? [
@@ -288,6 +302,11 @@ class DashboardScreen extends StatelessWidget {
       for (final item in localityAround?.nearbyEvents ?? <NearbySafetyEvent>[])
         if (mapRsoNoticeIsLive(item.event, now)) item.event,
     ]);
+    // A current local warning still matters when another feed is down.
+    // An empty /around result, on the other hand, needs fresh sources.
+    final showLocalStatus =
+        localFresh ||
+        (aroundFresh && (active.isNotEmpty || notices.isNotEmpty));
     final visibleNotices = notices.take(
       active.length >= 3 ? 0 : 3 - active.length,
     );
@@ -376,8 +395,8 @@ class DashboardScreen extends StatelessWidget {
                     if (hasLocality)
                       _StatusBand(
                         status: local,
-                        fresh: localFresh,
-                        checking: loading && !localFresh,
+                        fresh: showLocalStatus,
+                        checking: loading && !showLocalStatus,
                         saved: false,
                         onTap: scrollToThreats,
                       ),
@@ -398,7 +417,11 @@ class DashboardScreen extends StatelessWidget {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  _freshnessLabel(now),
+                                  _freshnessLabel(
+                                    sourcesFresh: sourcesFresh,
+                                    aroundFresh: aroundFresh,
+                                    imgwScopeUnresolved: imgwScopeUnresolved,
+                                  ),
                                   style: text.labelLarge,
                                 ),
                                 if (snapshotTime != 'Nie podano')
