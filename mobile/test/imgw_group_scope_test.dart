@@ -94,7 +94,8 @@ void main() {
           ),
         ),
       );
-      await start(items);
+      await start([...items, _ice('duplicate', '0461')]);
+      expect(find.text('Aktywne komunikaty: 2'), findsOneWidget);
       final group = find.text('Komunikaty w grupie: 2');
       expect(group, findsOneWidget);
       await tester.ensureVisible(group);
@@ -123,6 +124,21 @@ void main() {
       await _settleAreaNames(tester);
       expect(group, findsNothing);
       expect(county, findsOneWidget);
+      expect(find.text('Aktywne komunikaty: 1'), findsOneWidget);
+      await start([
+        ...items,
+        for (final title in ['Wiatr', 'Mgła', 'Deszcz'])
+          _ice(title, '0461')..data['title'] = title,
+      ]);
+      await _settleAreaNames(tester);
+      expect(find.text('Aktywne komunikaty: 5'), findsOneWidget);
+      final all = find.text('Zobacz wszystkie (5)');
+      await tester.scrollUntilVisible(
+        all,
+        160,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(all, findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

@@ -329,6 +329,12 @@ class DashboardScreen extends StatelessWidget {
     final visibleUpcoming = upcoming.take(
       (3 - active.length - notices.length).clamp(0, 3),
     );
+    // The three-card limit applies to groups. Counts refer to distinct reports.
+    final noticeCount = notices.fold<int>(0, (sum, group) => sum + group.count);
+    final totalReports =
+        activeEvents.length +
+        noticeCount +
+        upcoming.fold<int>(0, (sum, group) => sum + group.count);
     final local = {
       'hazardLevel': activeEvents.isEmpty
           ? (notices.isEmpty ? 'NO_LOCAL_REPORTS' : 'LOCAL_NOTICES')
@@ -338,8 +344,8 @@ class DashboardScreen extends StatelessWidget {
       'displayText': activeEvents.isEmpty
           ? (notices.isEmpty
                 ? 'W dostępnych danych nie ma aktywnych ostrzeżeń ani zlokalizowanych komunikatów RSO.'
-                : 'Komunikaty RSO w promieniu 20 km: ${notices.length}')
-          : 'Aktywne komunikaty: ${active.length}',
+                : 'Komunikaty RSO w promieniu 20 km: $noticeCount')
+          : 'Aktywne komunikaty: ${activeEvents.length}',
     };
     final snapshotTime = stamp(snapshot?.data['serverTime']);
     final urgentNational =
@@ -519,9 +525,7 @@ class DashboardScreen extends StatelessWidget {
                 if (active.length + notices.length + upcoming.length > 3)
                   TextButton(
                     onPressed: onOpenAlerts,
-                    child: Text(
-                      'Zobacz wszystkie (${active.length + notices.length + upcoming.length})',
-                    ),
+                    child: Text('Zobacz wszystkie ($totalReports)'),
                   ),
               ],
               const SizedBox(height: 12),
