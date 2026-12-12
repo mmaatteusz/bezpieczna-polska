@@ -5,6 +5,7 @@ import '../map_layers.dart';
 import '../model.dart';
 import '../offline_packages.dart';
 import '../security_levels.dart';
+import '../ui/dashboard_shortcuts.dart';
 import '../ui/province_outline.dart';
 import '../ui/safety_event_card.dart';
 
@@ -60,6 +61,8 @@ class DashboardScreen extends StatelessWidget {
   final VoidCallback onOpenAlerts;
   final VoidCallback? onOpenNationalAlerts;
   final VoidCallback? onOpenMap;
+  final VoidCallback? onOpenShelters;
+  final VoidCallback? onOpenSources;
   final VoidCallback onOpenSecurityLevels;
   final void Function(SafetyEvent) onOpenEvent;
   final Map<String, int> readRevisions;
@@ -82,6 +85,8 @@ class DashboardScreen extends StatelessWidget {
     required this.onOpenAlerts,
     this.onOpenNationalAlerts,
     this.onOpenMap,
+    this.onOpenShelters,
+    this.onOpenSources,
     required this.onOpenSecurityLevels,
     required this.onOpenEvent,
     this.readRevisions = const {},
@@ -339,28 +344,18 @@ class DashboardScreen extends StatelessWidget {
     );
 
     return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 720),
+      child: SizedBox(
+        width: 720,
+        height: double.infinity,
         child: RefreshIndicator(
           onRefresh: onRefresh,
-          child: ListView(
-            key: const PageStorageKey('dashboard'),
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+          child: _DashboardBody(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text('Sytuacja teraz', style: text.titleLarge),
-                  ),
-                  IconButton(
-                    tooltip: 'Odśwież dane',
-                    onPressed: loading || backgroundSync ? null : onRefresh,
-                    icon: const Icon(Icons.refresh_rounded),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 4),
+              if (!hasLocality) ...[
+                const SizedBox(height: 8),
+                Text('Sytuacja teraz', style: text.titleLarge),
+                const SizedBox(height: 12),
+              ],
               Card(
                 margin: EdgeInsets.zero,
                 clipBehavior: Clip.antiAlias,
@@ -383,9 +378,8 @@ class DashboardScreen extends StatelessWidget {
                       ),
                     const Divider(),
                     Padding(
-                      padding: const EdgeInsets.fromLTRB(15, 10, 15, 11),
+                      padding: const EdgeInsets.fromLTRB(15, 4, 5, 4),
                       child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Icon(
                             online ? Icons.schedule : Icons.cloud_off_outlined,
@@ -410,6 +404,13 @@ class DashboardScreen extends StatelessWidget {
                                   ),
                               ],
                             ),
+                          ),
+                          IconButton(
+                            tooltip: 'Odśwież dane',
+                            onPressed: loading || backgroundSync
+                                ? null
+                                : onRefresh,
+                            icon: const Icon(Icons.refresh_rounded),
                           ),
                         ],
                       ),
@@ -490,25 +491,10 @@ class DashboardScreen extends StatelessWidget {
                   ),
               ],
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  if (onOpenMap != null)
-                    OutlinedButton.icon(
-                      onPressed: onOpenMap,
-                      icon: const Icon(Icons.map_outlined, size: 19),
-                      label: const Text('Otwórz mapę'),
-                    ),
-                  OutlinedButton.icon(
-                    onPressed: onOpenAlerts,
-                    icon: const Icon(
-                      Icons.notifications_none_rounded,
-                      size: 19,
-                    ),
-                    label: const Text('Wszystkie alerty'),
-                  ),
-                ],
+              DashboardShortcuts(
+                onMap: onOpenMap,
+                onShelters: onOpenShelters,
+                onAlerts: onOpenAlerts,
               ),
               const SizedBox(height: 14),
               const Divider(),
@@ -541,6 +527,12 @@ class DashboardScreen extends StatelessWidget {
                       'Sprawdzamy zdarzenia z geometrią w promieniu 20 km oraz komunikaty dla województwa i kraju. Część źródeł nie podaje dokładnego miejsca. Brak komunikatów nie jest gwarancją bezpieczeństwa. Zalecenia znajdziesz w szczegółach alertu.',
                     ),
                   ),
+                  if (onOpenSources != null && snapshot != null && online)
+                    TextButton.icon(
+                      onPressed: onOpenSources,
+                      icon: const Icon(Icons.fact_check_outlined),
+                      label: const Text('Sprawdź źródła danych'),
+                    ),
                   if (localityAround != null)
                     Text(
                       'Odczyt okolicy: ${stamp(localityAround!.data['serverTime'])}',
@@ -554,6 +546,25 @@ class DashboardScreen extends StatelessWidget {
       ),
     );
   }
+}
+
+// There are at most three event summaries. Keep the scroll target mounted
+// even when a large text scale pushes it far below the initial viewport.
+class _DashboardBody extends StatelessWidget {
+  const _DashboardBody({required this.children});
+
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    key: const PageStorageKey('dashboard'),
+    physics: const AlwaysScrollableScrollPhysics(),
+    padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    ),
+  );
 }
 
 class _LocalityHeader extends StatelessWidget {
@@ -581,7 +592,7 @@ class _LocalityHeader extends StatelessWidget {
     return Ink(
       color: ink,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(17, 14, 14, 4),
+        padding: const EdgeInsets.fromLTRB(17, 10, 14, 2),
         child: LayoutBuilder(
           builder: (context, constraints) {
             final showMap =
@@ -601,9 +612,39 @@ class _LocalityHeader extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                'Twoja okolica',
-                                style: text.labelLarge?.copyWith(color: muted),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 4,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                children: [
+                                  Text(
+                                    'Twoja okolica',
+                                    style: text.labelLarge?.copyWith(
+                                      color: muted,
+                                    ),
+                                  ),
+                                  if (locality != null)
+                                    DecoratedBox(
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFF2C5067),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        child: Text(
+                                          '20 km',
+                                          semanticsLabel:
+                                              'Promień 20 kilometrów',
+                                          style: text.labelMedium?.copyWith(
+                                            color: paper,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
                               const SizedBox(height: 5),
                               Text(
@@ -621,10 +662,6 @@ class _LocalityHeader extends StatelessWidget {
                                       color: muted,
                                     ),
                                   ),
-                                Text(
-                                  'Promień 20 km',
-                                  style: text.bodySmall?.copyWith(color: muted),
-                                ),
                               ],
                             ],
                           ),
@@ -638,7 +675,12 @@ class _LocalityHeader extends StatelessWidget {
                           alignment: Alignment.centerLeft,
                           minimumSize: const Size(0, 48),
                         ),
-                        icon: const Icon(Icons.place_outlined, size: 18),
+                        icon: Icon(
+                          locality == null
+                              ? Icons.place_outlined
+                              : Icons.edit_location_alt_outlined,
+                          size: 18,
+                        ),
                         label: Text(
                           locality == null
                               ? 'Ustaw lokalizację'
@@ -650,7 +692,10 @@ class _LocalityHeader extends StatelessWidget {
                 ),
                 if (showMap) ...[
                   const SizedBox(width: 8),
-                  ProvinceOutline(region: locality == null ? null : region),
+                  ProvinceOutline(
+                    region: locality == null ? null : region,
+                    size: const Size(108, 99),
+                  ),
                 ],
               ],
             );
