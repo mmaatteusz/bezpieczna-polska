@@ -143,8 +143,84 @@ void main() {
     expect(find.byType(CircularProgressIndicator), findsNothing);
 
     await show(loading: true, online: true, localityAround: around(now));
-    expect(find.text('BRAK KOMUNIKATÓW W DOSTĘPNYCH DANYCH'), findsOneWidget);
-    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.text('SPRAWDZAMY SYTUACJĘ'), findsOneWidget);
+    expect(find.text('BRAK KOMUNIKATÓW W DOSTĘPNYCH DANYCH'), findsNothing);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+  });
+  testWidgets('a fresh local read cannot conceal missing warning data', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final now = DateTime.now();
+    Future<void> show(Snapshot data, {List<SafetyEvent> events = const []}) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: DashboardScreen(
+                snapshot: data,
+                events: events,
+                localityAround: around(now, events: events),
+                offlinePackage: null,
+                online: true,
+                loading: false,
+                backgroundSync: false,
+                region: '04',
+                localityLabel: 'Bydgoszcz',
+                error: null,
+                onRefresh: () async {},
+                onChooseLocality: () {},
+                onOpenAlerts: () {},
+                onOpenSecurityLevels: () {},
+                onOpenEvent: (_) {},
+              ),
+            ),
+          ),
+        );
+    final empty = find.text('BRAK KOMUNIKATÓW W DOSTĘPNYCH DANYCH');
+    final broken = snapshot(now, state: 'BROKEN');
+    for (final data in [
+      broken,
+      snapshot(now, age: 61),
+      snapshot(now)..data['sources'] = [],
+      snapshot(now.subtract(const Duration(minutes: 2))),
+    ]) {
+      await show(data);
+      expect(empty, findsNothing);
+      expect(find.text('BRAK ŚWIEŻEJ OCENY'), findsOneWidget);
+      expect(find.text('Ograniczone dane źródeł'), findsOneWidget);
+      expect(find.textContaining('Brak istotnych aktywnych'), findsNothing);
+    }
+
+    await tester.tap(find.text('Sytuacja w kraju'));
+    await tester.pumpAndSettle();
+    expect(find.text('BRAK AKTYWNYCH OSTRZEŻEŃ'), findsNothing);
+    expect(find.text('BRAK ŚWIEŻEJ OCENY'), findsNWidgets(2));
+
+    final critical = warning(
+      id: 'local',
+      validTo: now.add(const Duration(hours: 1)).toIso8601String(),
+    )..data['severity'] = 'CRITICAL';
+    await show(broken, events: [critical]);
+    expect(find.text('POWAŻNE ZAGROŻENIE'), findsOneWidget);
+    expect(find.text(critical.title), findsOneWidget);
+    expect(find.text('Ograniczone dane źródeł'), findsOneWidget);
+
+    final healthy = snapshot(now);
+    // A failed regional feed outside our scope affects only the country.
+    (healthy.data['sources'] as List).add({
+      ...broken.data['sources'].first as Map,
+      'regionId': '14',
+    });
+    await show(healthy);
+    expect(empty, findsOneWidget);
+    expect(find.text('BRAK AKTYWNYCH OSTRZEŻEŃ'), findsNothing);
+    expect(find.text('BRAK ŚWIEŻEJ OCENY'), findsOneWidget);
+    await show(snapshot(now));
+    expect(find.text('BRAK AKTYWNYCH OSTRZEŻEŃ'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
   testWidgets('periodic Start refresh fetches locality again', (tester) async {
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
