@@ -49,6 +49,21 @@ class ShelterPoint {
   }
   String get id => data['id'] as String;
   String get address => data['address'] as String;
+
+  // A city with county rights may already be named in both fields and the address.
+  String get areaLabel {
+    final seen = address
+        .split(',')
+        .map((part) => part.trim().toLowerCase())
+        .toSet();
+    final names = <String>[];
+    for (final field in ['municipality', 'county']) {
+      final name = (data[field] as String).trim();
+      if (name.isNotEmpty && seen.add(name.toLowerCase())) names.add(name);
+    }
+    return names.join(' • ');
+  }
+
   double get latitude => (data['latitude'] as num).toDouble();
   double get longitude => (data['longitude'] as num).toDouble();
   String get coordinates =>

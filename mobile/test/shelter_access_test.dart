@@ -57,6 +57,19 @@ Future<void> tapAndWait(WidgetTester tester, Finder target) async {
 }
 
 void main() {
+  test('area label keeps distinct places without repeating a city', () {
+    expect(ShelterPoint.parse(shelter()).areaLabel, isEmpty);
+    final data = shelter()
+      ..['address'] = 'ul. Testowa 1'
+      ..['county'] = ' BYDGOSZCZ ';
+    expect(ShelterPoint.parse(data).areaLabel, 'Bydgoszcz');
+    data['municipality'] = 'Osielsko';
+    data['county'] = 'powiat bydgoski';
+    expect(ShelterPoint.parse(data).areaLabel, 'Osielsko • powiat bydgoski');
+    data['address'] = 'ul. Testowa 1, Osielsko';
+    expect(ShelterPoint.parse(data).areaLabel, 'powiat bydgoski');
+  });
+
   test(
     'geographical direction is relative to the query, with no direction at zero',
     () {
@@ -144,6 +157,7 @@ void main() {
       );
       expect(find.textContaining('Tylko punkty z pakietu'), findsOneWidget);
       expect(find.text('Dostępność nieustalona'), findsWidgets);
+      expect(find.text('Bydgoszcz • Bydgoszcz'), findsNothing);
       expect(find.text('53.121000, 18.011000'), findsOneWidget);
       await tapAndWait(tester, find.byTooltip('Kopiuj współrzędne punktu'));
       expect(copied, '53.121000, 18.011000');

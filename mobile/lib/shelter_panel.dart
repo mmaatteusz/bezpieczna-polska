@@ -457,7 +457,7 @@ class _ShelterCard extends StatelessWidget {
               const SizedBox(height: 6),
             ],
             Text(point.address, style: theme.textTheme.titleMedium),
-            Text('${point.data["municipality"]} • ${point.data["county"]}'),
+            if (point.areaLabel.isNotEmpty) Text(point.areaLabel),
             const SizedBox(height: 8),
             Text(point.availability),
             if (point.data["sourceType"] != null)

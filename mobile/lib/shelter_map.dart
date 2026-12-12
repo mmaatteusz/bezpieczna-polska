@@ -500,7 +500,7 @@ class _ShelterMapState extends State<ShelterMap> {
                 shelter.address,
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-              Text('${properties['municipality']} • ${properties['county']}'),
+              if (shelter.areaLabel.isNotEmpty) Text(shelter.areaLabel),
               Text(shelter.availability),
               const Text(
                 'Punkt schronienia wg PSP. Klasa ochrony, pojemność i bieżący dostęp nie są potwierdzone.',
