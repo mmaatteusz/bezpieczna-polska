@@ -6,7 +6,9 @@ import '../model.dart';
 import '../offline_packages.dart';
 import '../security_levels.dart';
 import '../ui/province_outline.dart';
+import '../ui/dashboard_alert_group.dart';
 import '../ui/safety_event_card.dart';
+import '../ui/teryt_warning_scope.dart';
 
 // A successful HTTP response does not establish freshness of upstream feeds.
 bool dashboardSourcesFresh(Snapshot? snapshot, String region, DateTime now) {
@@ -114,13 +116,32 @@ class DashboardScreen extends StatelessWidget {
     final visual = safetyEventAppearance(context, event);
     final rsoNotice = mapRsoNoticeIsLive(event, now);
     final news = safetyEventNews(event, readRevisions, now);
-    final instruction = event.instructions.firstOrNull;
+    final codes = group.count == 1
+        ? mapEventTerytCodes(event)
+        : const <String>[];
+    final firstInstruction = event.instructions.firstOrNull;
+    final instruction =
+        group.events.every(
+          (e) => e.instructions.firstOrNull == firstInstruction,
+        )
+        ? firstInstruction
+        : null;
+    final differentStarts =
+        upcoming &&
+        group.events.any((e) => e.data['validFrom'] != event.data['validFrom']);
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       color: visual.fill,
       clipBehavior: Clip.antiAlias,
       child: InkWell(
-        onTap: group.count > 1 ? onOpenAlerts : () => onOpenEvent(event),
+        onTap: () async {
+          if (group.count == 1) {
+            onOpenEvent(event);
+            return;
+          }
+          final selected = await showDashboardAlertGroup(context, group);
+          if (context.mounted && selected != null) onOpenEvent(selected);
+        },
         child: Ink(
           decoration: BoxDecoration(
             border: Border(left: BorderSide(color: visual.accent, width: 3)),
@@ -149,9 +170,23 @@ class DashboardScreen extends StatelessWidget {
                       ),
                       const SizedBox(height: 4),
                       Text(event.title, style: text.titleMedium),
+                      if (codes.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        TerytAreaPreview(
+                          codes: codes,
+                          builder: (area) => Text(
+                            area,
+                            style: text.bodyMedium,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 4),
                       Text(
-                        upcoming
+                        differentStarts
+                            ? 'Różne terminy rozpoczęcia · sprawdź komunikaty'
+                            : upcoming
                             ? 'Od ${stamp(event.data['validFrom'])} do ${stamp(event.data['validTo'])}'
                             : safetyEventTimeLabel(event, now),
                         style: text.bodySmall?.copyWith(

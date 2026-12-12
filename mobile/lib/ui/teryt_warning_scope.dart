@@ -6,6 +6,33 @@ import 'package:flutter/services.dart';
 import '../imgw_warning_areas.dart';
 import '../model.dart';
 
+class TerytAreaPreview extends StatelessWidget {
+  const TerytAreaPreview({
+    super.key,
+    required this.codes,
+    required this.builder,
+  });
+
+  final List<String> codes;
+  final Widget Function(String) builder;
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Map<String, String>>(
+    future: TerytWarningScope.loadNames,
+    builder: (context, snapshot) {
+      final names = snapshot.data ?? const <String, String>{};
+      final labels = [
+        for (final code in codes.take(3)) _areaName(code, names),
+        if (codes.length > 3) '+${codes.length - 3}',
+      ];
+      return builder(labels.join(', '));
+    },
+  );
+}
+
+String _areaName(String code, Map<String, String> names) =>
+    names[code] ?? regions[code] ?? 'Kod TERYT $code';
+
 class TerytWarningScope extends StatelessWidget {
   const TerytWarningScope({
     super.key,
@@ -27,9 +54,6 @@ class TerytWarningScope extends StatelessWidget {
     (raw) async =>
         (jsonDecode(raw) as Map<String, dynamic>).cast<String, String>(),
   );
-
-  String _areaName(String code, Map<String, String> names) =>
-      names[code] ?? regions[code] ?? 'Kod TERYT $code';
 
   String _regionName(String code) => regions[code] ?? 'Nieznane województwo';
 
