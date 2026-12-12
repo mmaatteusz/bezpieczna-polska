@@ -276,6 +276,13 @@ void main() {
 
     expect(find.text('Otwórz mapę'), findsOneWidget);
     expect(find.text('Wszystkie alerty'), findsOneWidget);
+    await tester.tap(find.text('Schronienia'));
+    await tester.pumpAndSettle();
+    expect(find.text('Punkty schronienia PSP'), findsOneWidget);
+    expect(find.text('Znajdź najbliższe schronienie'), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Twoja okolica'), findsOneWidget);
 
     await tester.scrollUntilVisible(
       find.text('Sytuacja w kraju'),
@@ -424,6 +431,49 @@ void main() {
 
       expect(find.text('Wybierz swoją okolicę'), findsNothing);
       expect(tester.getTopLeft(warnings).dy, lessThan(before));
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
+
+  testWidgets(
+    'Start shortcuts stay reachable at 200 percent on a narrow phone',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 640);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      SharedPreferences.setMockInitialValues({
+        'region': '04',
+        'primary_location_label': 'Aleksandrów Kujawski',
+        'primary_location_latitude': 52.87,
+        'primary_location_longitude': 18.7,
+      });
+      final repo = DataRepository(await SharedPreferences.getInstance());
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: Home(repository: repo, onTheme: () {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Twoja okolica'));
+      await tester.pumpAndSettle();
+      expect(find.text('Istotne zagrożenia').hitTestable(), findsOneWidget);
+      for (final label in ['Otwórz mapę', 'Schronienia', 'Wszystkie alerty']) {
+        final action = find.text(label);
+        await tester.scrollUntilVisible(
+          action,
+          150,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(action.hitTestable(), findsOneWidget);
+      }
+      await tester.tap(find.text('Schronienia'));
+      await tester.pumpAndSettle();
+      expect(find.text('Punkty schronienia PSP'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     },

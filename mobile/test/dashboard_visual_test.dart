@@ -38,6 +38,10 @@ void main() {
     final now = DateTime.now();
     final country = snapshot(now);
     var mapOpens = 0;
+    var shelterOpens = 0;
+    var alertOpens = 0;
+    var refreshes = 0;
+    var sourceOpens = 0;
     var localityChanges = 0;
     var eventOpens = 0;
     final boundaryKey = GlobalKey();
@@ -70,10 +74,14 @@ void main() {
                   region: '04',
                   localityLabel: 'Bydgoszcz',
                   error: null,
-                  onRefresh: () async {},
+                  onRefresh: () async {
+                    refreshes++;
+                  },
                   onChooseLocality: () => localityChanges++,
                   onOpenMap: () => mapOpens++,
-                  onOpenAlerts: () {},
+                  onOpenAlerts: () => alertOpens++,
+                  onOpenShelters: () => shelterOpens++,
+                  onOpenSources: () => sourceOpens++,
                   onOpenSecurityLevels: () {},
                   onOpenEvent: (_) => eventOpens++,
                 ),
@@ -88,8 +96,18 @@ void main() {
     await show();
     await tester.pumpAndSettle();
     expect(find.text('Polska'), findsNothing);
+    expect(
+      tester.getBottomLeft(find.text('Intensywne opady deszczu')).dy,
+      lessThan(tester.getTopLeft(find.text('Schronienia')).dy),
+    );
     await tester.tap(find.text('Otwórz mapę'));
     await tester.tap(find.text('Zmień miejscowość'));
+    await tester.tap(find.text('Schronienia'));
+    await tester.tap(find.text('Wszystkie alerty'));
+    await tester.tap(find.byTooltip('Odśwież dane'));
+    expect(shelterOpens, 1);
+    expect(alertOpens, 1);
+    expect(refreshes, 1);
     expect(mapOpens, 1);
     expect(localityChanges, 1);
     expect(tester.takeException(), isNull);
@@ -137,6 +155,14 @@ void main() {
     expect(find.text('Polska'), findsOneWidget);
     expect(find.text('POWAŻNE ZAGROŻENIE'), findsOneWidget);
     expect(find.text('Krytyczne zagrożenie krajowe'), findsOneWidget);
+    await tester.ensureVisible(find.text('Zakres i aktualność danych'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Zakres i aktualność danych'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Sprawdź źródła danych'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sprawdź źródła danych'));
+    expect(sourceOpens, 1);
     expect(tester.takeException(), isNull);
   });
 }
