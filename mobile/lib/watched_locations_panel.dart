@@ -124,7 +124,7 @@ class _WatchedLocationsPanelState extends State<WatchedLocationsPanel> {
       if (mounted) {
         setState(
           () => message =
-              'OFFLINE • wynik policzono wyłącznie z lokalnego pakietu z ${stamp(local.data['offlineSnapshotTimestamp'])}. Współrzędnych nie wysłano. Brak nowych danych nie oznacza bezpieczeństwa.',
+              'Wynik z pakietu offline z ${stamp(local.data['offlineSnapshotTimestamp'])}. Brak nowych danych nie oznacza bezpieczeństwa.',
         );
       }
       return local;
@@ -603,7 +603,9 @@ class _WatchedLocationsPanelState extends State<WatchedLocationsPanel> {
                 contentPadding: EdgeInsets.zero,
                 leading: const Icon(Icons.home_work_outlined),
                 title: Text(item.point.address),
-                subtitle: Text(item.distanceLabel),
+                subtitle: Text(
+                  '${item.distanceLabel} w linii prostej · ${item.point.availability}',
+                ),
               ),
             ),
             const Divider(),

@@ -14,6 +14,8 @@ w Play. Formularz nie opisuje tylko ostatniej wersji.
 | Dane połączenia z PSE | `fetchPseEnergy` w otwartej zakładce Energia | Wyświetlanie danych krajowych. PSE otrzymują IP i dane żądania HTTPS | Sposób przetwarzania danych połączenia przez PSE i jego klasyfikacja w Play |
 | Dane wyłącznie lokalne | Ustawienia wyglądu, lokalny cache/offline | Nie są same w sobie zbieraniem poza urządzeniem | Sprawdzić wszystkie wywołania sieciowe i dostawców; allowBackup=false nie wyklucza wszystkich transferów OEM |
 
+Wyszukiwarka schronień wysyła do API wpisany adres lub pozycję GPS w trybie online. Opcja „Szukaj tylko w pakiecie offline” ogranicza te zapytania do urządzenia na tym ekranie. Po błędzie serwera sam wynik z kopii lokalnej nie potwierdza braku transmisji. Sprawdzić również uruchamianie Map Google z punktem docelowym na żądanie użytkownika.
+
 Nie deklarować „nie zbieramy danych”. Pseudonimowy installationId nadal może
 podlegać ujawnieniu. Samo przetwarzanie chwilowe również ocenić według
 aktualnej definicji Google, nie według braku tabeli w naszej bazie.

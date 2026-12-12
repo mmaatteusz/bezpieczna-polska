@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 class ShelterVersionChanged implements Exception {
   const ShelterVersionChanged();
 }
@@ -47,6 +49,10 @@ class ShelterPoint {
   }
   String get id => data['id'] as String;
   String get address => data['address'] as String;
+  double get latitude => (data['latitude'] as num).toDouble();
+  double get longitude => (data['longitude'] as num).toDouble();
+  String get coordinates =>
+      '${latitude.toStringAsFixed(6)}, ${longitude.toStringAsFixed(6)}';
   String get availability => switch (data['availability']) {
     '24H' => 'Całodobowa wg źródła',
     'ON_REQUEST' => 'Na żądanie',
@@ -72,6 +78,33 @@ class NearestShelter {
   String get distanceLabel => distanceMeters < 1000
       ? '$distanceMeters m'
       : '${(distanceMeters / 1000).toStringAsFixed(distanceMeters < 10000 ? 1 : 0)} km';
+
+  // Initial bearing relative to geographic north, independent of phone heading.
+  String? directionFrom(double latitude, double longitude) {
+    if (distanceMeters == 0 ||
+        (latitude == point.latitude && longitude == point.longitude)) {
+      return null;
+    }
+    const radians = math.pi / 180;
+    final start = latitude * radians;
+    final end = point.latitude * radians;
+    final delta = (point.longitude - longitude) * radians;
+    final east = math.sin(delta) * math.cos(end);
+    final north =
+        math.cos(start) * math.sin(end) -
+        math.sin(start) * math.cos(end) * math.cos(delta);
+    final sector = (math.atan2(east, north) / (math.pi / 4)).round() % 8;
+    return const [
+      'północ',
+      'północny wschód',
+      'wschód',
+      'południowy wschód',
+      'południe',
+      'południowy zachód',
+      'zachód',
+      'północny zachód',
+    ][sector];
+  }
 }
 
 class NearestSheltersResult {

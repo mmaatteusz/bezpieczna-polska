@@ -445,13 +445,19 @@ void main() {
     await move(const LatLng(51.1, 16.98), 15);
     expect(controller.symbols, isEmpty);
     await tapMarker();
-    await waitFor(() => find.text('Nawiguj do schronu').evaluate().isNotEmpty);
-    await tester.tap(find.text('Nawiguj do schronu'));
+    final walking = find.text('Pieszo');
+    await waitFor(() => walking.evaluate().isNotEmpty);
+    expect(find.text('Autem'), findsOneWidget);
+    expect(find.byTooltip('Kopiuj współrzędne punktu'), findsOneWidget);
+    await tester.ensureVisible(walking);
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(walking);
     await tester.pump(const Duration(milliseconds: 300));
     expect(openedLinks, hasLength(1));
-    final destination = Uri.parse(
-      openedLinks.single,
-    ).queryParameters['destination']!;
+    final params = Uri.parse(openedLinks.single).queryParameters;
+    expect(params['travelmode'], 'walking');
+    expect(params, isNot(contains('origin')));
+    final destination = params['destination']!;
     final coordinates = destination.split(',').map(double.parse).toList();
     expect((coordinates[0] - 51.1).abs(), lessThan(0.03));
     expect((coordinates[1] - 16.98).abs(), lessThan(0.03));

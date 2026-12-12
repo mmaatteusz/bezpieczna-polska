@@ -3,10 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 
-import 'map_interaction.dart';
 import 'model.dart';
 import 'offline_repository.dart';
 import 'shelters.dart';
+import 'ui/shelter_access.dart';
 
 class ShelterPanel extends StatefulWidget {
   final DataRepository repository;
@@ -32,10 +32,50 @@ class _ShelterPanelState extends State<ShelterPanel> {
   bool loading = false, connected = false, nearestLoading = false;
   String? message, nearestMessage;
   NearestSheltersResult? nearest;
+  Map<String, String?> directions = const {};
+  late bool offlineOnly;
   int request = 0;
+
+  String get _regionName => regions[widget.region] ?? widget.region;
+  String get _missingPackage =>
+      'Brak pakietu offline dla obszaru „$_regionName”. Pobierz go w ustawieniach danych offline.';
+
+  Future<({T value, bool offline})?> _search<T extends Object>(
+    Future<T> Function() online,
+    Future<T?> Function() offline,
+  ) async {
+    if (offlineOnly) {
+      final result = await offline();
+      return result == null ? null : (value: result, offline: true);
+    }
+    try {
+      return (value: await online(), offline: false);
+    } catch (_) {
+      final result = await offline();
+      if (result == null) rethrow;
+      return (value: result, offline: true);
+    }
+  }
+
+  void _setOfflineOnly(bool value) {
+    setState(() {
+      offlineOnly = value;
+      page = value
+          ? null
+          : widget.initial ?? widget.repository.cachedShelters(widget.region);
+      nearest = null;
+      nearestMessage = null;
+      message = null;
+      directions = const {};
+      connected = !value && widget.initial != null && widget.online;
+    });
+    if (value) unawaited(load());
+  }
+
   @override
   void initState() {
     super.initState();
+    offlineOnly = widget.repository.api.isEmpty;
     page = widget.online
         ? widget.initial ?? widget.repository.cachedShelters(widget.region)
         : widget.repository.cachedShelters(widget.region) ?? widget.initial;
@@ -46,7 +86,8 @@ class _ShelterPanelState extends State<ShelterPanel> {
   @override
   void didUpdateWidget(covariant ShelterPanel oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (page?.query.isEmpty != false &&
+    if (!offlineOnly &&
+        page?.query.isEmpty != false &&
         (page?.offset ?? 0) == 0 &&
         !loading &&
         widget.online &&
@@ -75,47 +116,44 @@ class _ShelterPanelState extends State<ShelterPanel> {
       message = null;
     });
     try {
-      ShelterPage result;
-      var fromOffline = false;
-      try {
-        if (widget.repository.api.isEmpty) {
-          throw const ApiFailure(ApiFailureKind.notConfigured);
-        }
-        result = await widget.repository.refreshShelters(
-          widget.region,
-          query: query,
-          offset: offset,
-          version: offset == 0 ? null : page?.version,
-        );
-      } on ShelterVersionChanged {
-        result = await widget.repository.refreshShelters(
-          widget.region,
-          query: query,
-        );
-        if (mounted && ticket == request) {
-          message = 'PSP zaktualizowała zbiór. Pokazano pierwszą stronę.';
-        }
-      } catch (error) {
-        final local = await widget.repository.offlineShelterPage(
+      var versionChanged = false;
+      final match = await _search<ShelterPage>(
+        () async {
+          try {
+            return await widget.repository.refreshShelters(
+              widget.region,
+              query: query,
+              offset: offset,
+              version: offset == 0 ? null : page?.version,
+            );
+          } on ShelterVersionChanged {
+            versionChanged = true;
+            return widget.repository.refreshShelters(
+              widget.region,
+              query: query,
+            );
+          }
+        },
+        () => widget.repository.offlineShelterPage(
           widget.region,
           query: query,
           offset: offset,
           limit: page?.limit ?? 50,
-        );
-        if (local == null) rethrow;
-        result = local;
-        fromOffline = true;
-        if (mounted && ticket == request) {
+        ),
+      );
+      if (!mounted || ticket != request) return;
+      setState(() {
+        page = match?.value;
+        connected = match?.offline == false;
+        if (match == null) {
+          message = _missingPackage;
+        } else if (match.offline) {
           message =
-              'OFFLINE • wyszukiwanie w pełnym lokalnym pakiecie. Snapshot: ${stamp(result.data['serverTime'])}. Brak nowych danych nie oznacza bezpieczeństwa.';
+              'Pakiet offline · $_regionName · ${stamp(match.value.data['serverTime'])}';
+        } else if (versionChanged) {
+          message = 'PSP zaktualizowała zbiór. Pokazano pierwszą stronę.';
         }
-      }
-      if (mounted && ticket == request) {
-        setState(() {
-          page = result;
-          connected = !fromOffline;
-        });
-      }
+      });
     } catch (error) {
       if (mounted && ticket == request) {
         setState(() {
@@ -134,6 +172,8 @@ class _ShelterPanelState extends State<ShelterPanel> {
     if (nearestLoading) return;
     setState(() {
       nearestLoading = true;
+      nearest = null;
+      directions = const {};
       nearestMessage = null;
     });
     try {
@@ -174,44 +214,42 @@ class _ShelterPanelState extends State<ShelterPanel> {
           timeLimit: Duration(seconds: 12),
         ),
       );
-      NearestSheltersResult result;
-      var fromOffline = false;
-      try {
-        if (widget.repository.api.isEmpty) {
-          throw const ApiFailure(ApiFailureKind.notConfigured);
-        }
-        result = await widget.repository.nearestShelters(
+      if (!mounted) return;
+      final match = await _search<NearestSheltersResult>(
+        () => widget.repository.nearestShelters(
           position.latitude,
           position.longitude,
-          limit: 3,
-        );
-      } catch (_) {
-        final local = await widget.repository.offlineNearestShelters(
+        ),
+        () => widget.repository.offlineNearestShelters(
           position.latitude,
           position.longitude,
-          limit: 3,
           regionId: widget.region,
-        );
-        if (local == null) rethrow;
-        result = local;
-        fromOffline = true;
+        ),
+      );
+      if (!mounted) return;
+      if (match == null) {
+        setState(() => nearestMessage = _missingPackage);
+        return;
       }
-      if (mounted) {
-        setState(() {
-          nearest = result;
-          final state =
-              result.health?['healthStatus'] ?? result.health?['state'];
-          nearestMessage = fromOffline
-              ? 'OFFLINE • odległość policzono wyłącznie na urządzeniu z pakietu z ${stamp(result.serverTime.toIso8601String())}. Współrzędnych nie wysłano.'
-              : result.items.isEmpty
-              ? 'Brak punktów schronienia w aktualnym pakiecie danych.'
-              : state == 'STALE'
-              ? 'Uwaga: najbliższe punkty wyliczono z zapisanej, nieaktualnej kopii wykazu.'
-              : state == 'BROKEN' || state == 'DEGRADED'
-              ? 'Uwaga: aktualność wykazu nie jest obecnie w pełni potwierdzona.'
-              : null;
-        });
-      }
+      final result = match.value;
+      final state = result.health?['healthStatus'] ?? result.health?['state'];
+      setState(() {
+        nearest = result;
+        directions = {
+          for (final item in result.items)
+            item.point.id: item.distanceMeters <= position.accuracy
+                ? null
+                : item.directionFrom(position.latitude, position.longitude),
+        };
+        final details = [
+          if (match.offline)
+            'Tylko punkty z pakietu „$_regionName” z ${stamp(result.serverTime.toIso8601String())}. Aktualność niepotwierdzona.'
+          else if (state != 'HEALTHY')
+            'Aktualność wykazu nie jest potwierdzona.',
+          if (result.items.isEmpty) 'Brak punktów w dostępnych danych.',
+        ].join(' ');
+        nearestMessage = details.isEmpty ? null : details;
+      });
     } on TimeoutException {
       if (mounted) {
         setState(
@@ -243,7 +281,21 @@ class _ShelterPanelState extends State<ShelterPanel> {
         const Text(
           'Wpis w wykazie nie potwierdza klasy schronu ani możliwości wejścia w tej chwili. Klasy ochrony, pojemności i dostępności dla osób z niepełnosprawnościami nie podano.',
         ),
-        const SizedBox(height: 16),
+        const SizedBox(height: 8),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Szukaj tylko w pakiecie offline'),
+          subtitle: Text(
+            offlineOnly
+                ? 'Pakiet „$_regionName”. W tym trybie wyszukiwarka nie wysyła adresu ani pozycji GPS na serwer.'
+                : 'Wyszukiwanie wysyła na serwer pozycję GPS lub wpisany adres. Po błędzie spróbujemy użyć kopii z telefonu.',
+          ),
+          value: offlineOnly,
+          onChanged: loading || nearestLoading || widget.repository.api.isEmpty
+              ? null
+              : _setOfflineOnly,
+        ),
+        const SizedBox(height: 8),
         FilledButton.tonalIcon(
           onPressed: nearestLoading ? null : locateNearest,
           icon: nearestLoading
@@ -255,9 +307,7 @@ class _ShelterPanelState extends State<ShelterPanel> {
               : const Icon(Icons.near_me_outlined),
           label: const Text('Znajdź najbliższe schronienie'),
         ),
-        const Text(
-          'Lokalizacja jest pobierana tylko po tym kliknięciu, wyłącznie do obliczenia odległości i nie jest zapisywana.',
-        ),
+        const Text('GPS działa na żądanie. Możesz też wyszukać adres poniżej.'),
         if (nearestMessage != null)
           Padding(
             padding: const EdgeInsets.only(top: 8),
@@ -265,28 +315,16 @@ class _ShelterPanelState extends State<ShelterPanel> {
           ),
         if (nearest != null && nearest!.items.isNotEmpty) ...[
           const SizedBox(height: 8),
-          ...nearest!.items.map(
-            (item) => Card(
-              child: ListTile(
-                leading: const Icon(Icons.location_on_outlined),
-                title: Text(item.point.address),
-                subtitle: Text(
-                  '${item.distanceLabel} • ${item.point.data["municipality"]}\n${item.point.availability}',
-                ),
-                isThreeLine: true,
-                trailing: TextButton(
-                  onPressed: () => widget.openLink(
-                    shelterNavigationUrl(
-                      latitude: (item.point.data['latitude'] as num).toDouble(),
-                      longitude: (item.point.data['longitude'] as num)
-                          .toDouble(),
-                    ),
-                  ),
-                  child: const Text('Nawiguj'),
-                ),
-              ),
-            ),
+          const Text(
+            'Odległość i kierunek od pozycji GPS w chwili wyszukiwania. Linia prosta nie uwzględnia dróg ani przeszkód.',
           ),
+          for (final item in nearest!.items)
+            _ShelterCard(
+              point: item.point,
+              nearest: item,
+              direction: directions[item.point.id],
+              openLink: widget.openLink,
+            ),
         ],
         const SizedBox(height: 16),
         TextField(
@@ -310,9 +348,11 @@ class _ShelterPanelState extends State<ShelterPanel> {
             child: Text(message!),
           ),
         if (p == null || p.version == null) ...[
-          const SizedBox(height: 16),
-          const Text('Brak zweryfikowanego pakietu schronienia'),
-          const Text('Brak danych nie oznacza braku punktów w okolicy.'),
+          if (!loading && message == null) ...[
+            const SizedBox(height: 16),
+            const Text('Brak zweryfikowanego pakietu schronienia'),
+            const Text('Brak danych nie oznacza braku punktów w okolicy.'),
+          ],
         ] else ...[
           const SizedBox(height: 16),
           Text(
@@ -328,29 +368,8 @@ class _ShelterPanelState extends State<ShelterPanel> {
           if (p.query.isNotEmpty) Text('Wyszukiwanie: ${p.query}'),
           if (p.items.isEmpty)
             const Text('Brak wyników dla wybranego zapytania.'),
-          ...p.items.map(
-            (point) => Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      point.address,
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                    Text(
-                      '${point.data["municipality"]} • ${point.data["county"]}',
-                    ),
-                    const SizedBox(height: 8),
-                    Text(point.availability),
-                    if (point.data["sourceType"] != null)
-                      Text('Rodzaj wg PSP: ${point.data["sourceType"]}'),
-                  ],
-                ),
-              ),
-            ),
-          ),
+          for (final point in p.items)
+            _ShelterCard(point: point, openLink: widget.openLink),
           if (p.items.isNotEmpty)
             Text(
               'Pozycje ${p.offset + 1}–${p.offset + p.items.length} z ${p.total}',
@@ -397,6 +416,66 @@ class _ShelterPanelState extends State<ShelterPanel> {
           label: const Text('Otwórz serwis PSP'),
         ),
       ],
+    );
+  }
+}
+
+class _ShelterCard extends StatelessWidget {
+  const _ShelterCard({
+    required this.point,
+    required this.openLink,
+    this.nearest,
+    this.direction,
+  });
+
+  final ShelterPoint point;
+  final void Function(String) openLink;
+  final NearestShelter? nearest;
+  final String? direction;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final access = ShelterAccess(point: point, openLink: openLink);
+    return Card(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (nearest != null) ...[
+              Text(
+                [
+                  '${nearest!.distanceLabel} w linii prostej',
+                  ?direction,
+                ].join(' · '),
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: theme.colorScheme.primary,
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
+            Text(point.address, style: theme.textTheme.titleMedium),
+            Text('${point.data["municipality"]} • ${point.data["county"]}'),
+            const SizedBox(height: 8),
+            Text(point.availability),
+            if (point.data["sourceType"] != null)
+              Text('Rodzaj wg PSP: ${point.data["sourceType"]}'),
+            if (nearest == null)
+              ExpansionTile(
+                key: ValueKey(point.id),
+                tilePadding: EdgeInsets.zero,
+                title: const Text('Współrzędne i trasa'),
+                children: [access],
+              )
+            else ...[
+              const SizedBox(height: 12),
+              access,
+            ],
+          ],
+        ),
+      ),
     );
   }
 }
