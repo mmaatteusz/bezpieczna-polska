@@ -11,6 +11,7 @@ import 'model.dart';
 import 'event_details.dart';
 import 'source_status.dart';
 import 'security_levels.dart';
+import 'shelter_panel.dart';
 import 'push_notifications.dart';
 import 'offline_packages.dart';
 import 'offline_repository.dart';
@@ -965,6 +966,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             onRefresh: startupSync,
             onChooseLocality: chooseLocality,
             onOpenMap: () => _selectPage(1),
+            onOpenShelters: _openShelters,
+            onOpenSources: openSources,
             onOpenAlerts: () => _selectPage(2),
             onOpenNationalAlerts: () => _selectPage(2, nationwide: true),
             onOpenSecurityLevels: openSecurityLevels,
@@ -997,7 +1000,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   repository: widget.repository,
                   snapshot: snapshot,
                   online: online,
-                  region: region,
+                  onOpenShelters: _openShelters,
                   openLink: openLink,
                   call112: call112,
                   pushManager: widget.pushManager,
@@ -1081,6 +1084,32 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         );
       }
     }
+  }
+
+  void _openShelters() {
+    final repository = widget.repository;
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Schronienia')),
+          body: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              ShelterPanel(
+                key: ValueKey(
+                  '${repository.api}:$region:${repository.dataGeneration}',
+                ),
+                repository: repository,
+                region: region,
+                initial: snapshot?.shelters,
+                online: online,
+                openLink: openLink,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void openSecurityLevels() {

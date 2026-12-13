@@ -7,14 +7,13 @@ import '../model.dart';
 import '../neptun.dart';
 import '../push_notifications.dart';
 import '../security_levels.dart';
-import '../shelter_panel.dart';
 import '../watched_locations_panel.dart';
 
 class MoreScreen extends StatelessWidget {
   final DataRepository repository;
   final Snapshot? snapshot;
   final bool online;
-  final String region;
+  final VoidCallback onOpenShelters;
   final Future<void> Function(String) openLink;
   final Future<void> Function() call112;
   final Future<void> Function()? onWatchedLocationsChanged;
@@ -25,7 +24,7 @@ class MoreScreen extends StatelessWidget {
     required this.repository,
     required this.snapshot,
     required this.online,
-    required this.region,
+    required this.onOpenShelters,
     required this.openLink,
     required this.call112,
     this.onWatchedLocationsChanged,
@@ -39,31 +38,6 @@ class MoreScreen extends StatelessWidget {
           snapshot: snapshot,
           online: online,
           openSource: (url) => unawaited(openLink(url)),
-        ),
-      ),
-    );
-  }
-
-  void _openShelters(BuildContext context) {
-    Navigator.of(context).push(
-      MaterialPageRoute<void>(
-        builder: (_) => Scaffold(
-          appBar: AppBar(title: const Text('Schronienia')),
-          body: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              ShelterPanel(
-                key: ValueKey(
-                  '${repository.api}:$region:${repository.dataGeneration}',
-                ),
-                repository: repository,
-                region: region,
-                initial: snapshot?.shelters,
-                online: online,
-                openLink: openLink,
-              ),
-            ],
-          ),
         ),
       ),
     );
@@ -91,7 +65,7 @@ class MoreScreen extends StatelessWidget {
                   icon: Icons.home_work_outlined,
                   title: 'Schronienia',
                   subtitle: 'Najbliższe punkty i dane dostępne offline',
-                  onTap: () => _openShelters(context),
+                  onTap: onOpenShelters,
                 ),
                 _MenuRow(
                   icon: Icons.timeline_outlined,

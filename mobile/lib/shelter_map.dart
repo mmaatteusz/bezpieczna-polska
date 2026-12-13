@@ -18,6 +18,7 @@ import 'neptun_warnings.dart';
 import 'shelters.dart';
 import 'shelter_markers.dart';
 import 'ui/safety_event_card.dart';
+import 'ui/shelter_access.dart';
 
 class _MapLegend extends StatelessWidget {
   final bool showAlerts;
@@ -485,11 +486,6 @@ class _ShelterMapState extends State<ShelterMap> {
     }
 
     final shelter = ShelterPoint.parse(properties);
-    final navigationUrl = shelterNavigationUrl(
-      latitude: (shelter.data['latitude'] as num).toDouble(),
-      longitude: (shelter.data['longitude'] as num).toDouble(),
-    );
-    if (!mounted) return;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -504,7 +500,7 @@ class _ShelterMapState extends State<ShelterMap> {
                 shelter.address,
                 style: Theme.of(context).textTheme.titleLarge,
               ),
-              Text('${properties['municipality']} • ${properties['county']}'),
+              if (shelter.areaLabel.isNotEmpty) Text(shelter.areaLabel),
               Text(shelter.availability),
               const Text(
                 'Punkt schronienia wg PSP. Klasa ochrony, pojemność i bieżący dostęp nie są potwierdzone.',
@@ -515,16 +511,12 @@ class _ShelterMapState extends State<ShelterMap> {
                   'Ostatnie zapisane dane — aktualność niepotwierdzona',
                 ),
               const SizedBox(height: 12),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () {
-                    Navigator.of(context).pop();
-                    widget.openLink(navigationUrl);
-                  },
-                  icon: const Icon(Icons.navigation_outlined),
-                  label: const Text('Nawiguj do schronu'),
-                ),
+              ShelterAccess(
+                point: shelter,
+                openLink: (url) {
+                  Navigator.of(context).pop();
+                  widget.openLink(url);
+                },
               ),
               TextButton(
                 onPressed: () => widget.openLink(

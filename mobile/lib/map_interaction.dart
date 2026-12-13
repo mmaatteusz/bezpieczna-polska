@@ -39,6 +39,7 @@ Set<Factory<OneSequenceGestureRecognizer>> mapGestureRecognizers() =>
 String shelterNavigationUrl({
   required double latitude,
   required double longitude,
+  bool walking = false,
 }) {
   if (!latitude.isFinite ||
       !longitude.isFinite ||
@@ -51,7 +52,7 @@ String shelterNavigationUrl({
   return Uri.https('www.google.com', '/maps/dir/', {
     'api': '1',
     'destination': '$latitude,$longitude',
-    'travelmode': 'driving',
+    'travelmode': walking ? 'walking' : 'driving',
     'dir_action': 'navigate',
   }).toString();
 }

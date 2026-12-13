@@ -31,8 +31,10 @@ class PrivacyScreen extends StatelessWidget {
         const Text(
           'Lokalizacja i okolica\n'
           'Wybrana miejscowość, obserwowane miejsca i ustawienia są zapisane '
-          'na telefonie. Zapytania o okolicę i najbliższe schronienia wysyłają '
-          'współrzędne wybranego punktu do naszego API. Możesz korzystać '
+          'na telefonie. Zapytania online o okolicę i najbliższe schronienia wysyłają '
+          'współrzędne wybranego punktu do naszego API. W trybie „Szukaj tylko '
+          'w pakiecie offline” wyszukiwarka schronień przetwarza pozycję i adres '
+          'na telefonie. Ta opcja dotyczy tylko otwartej wyszukiwarki. Możesz korzystać '
           'z aplikacji bez zgody na GPS, wybierając miejscowość ręcznie.',
         ),
         const SizedBox(height: 16),

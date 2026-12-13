@@ -1,6 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
+import '../map_layers.dart' show mapEventTerytCodes;
 import '../model.dart';
+import 'teryt_warning_scope.dart';
 
 enum SafetyVisualLevel { critical, high, warning, information, historical }
 
@@ -124,15 +128,21 @@ String _normalizedEventText(Object? value) => (value?.toString() ?? '')
 
 String safetyEventDisplayKey(SafetyEvent event) {
   final sortedAreas = [...event.areas]..sort();
-  return [
+  final codes = mapEventTerytCodes(event);
+  // A province alone cannot identify the county or basin of a warning.
+  return jsonEncode([
     _normalizedEventText(event.title),
     _normalizedEventText(event.description),
-    sortedAreas.join(','),
-    event.data['messageContext']?.toString() ?? '',
-    event.data['severity']?.toString() ?? '',
-    event.data['validFrom']?.toString() ?? '',
-    event.data['validTo']?.toString() ?? '',
-  ].join('|');
+    sortedAreas,
+    codes.isEmpty
+        ? _normalizedEventText(event.data['locationText'])
+        : (codes..sort()),
+    event.instructions.map(_normalizedEventText).toList(),
+    event.data['messageContext'],
+    event.data['severity'],
+    event.data['validFrom'],
+    event.data['validTo'],
+  ]);
 }
 
 List<SafetyEvent> deduplicateSafetyEventsForDisplay(
@@ -345,7 +355,7 @@ class SafetyEventCard extends StatelessWidget {
 
   String _areaLabel() {
     final location = event.data['locationText']?.toString().trim();
-    if (compact &&
+    if ((compact || event.data['areaPrecision'] == 'PROVINCE_SUBSET') &&
         groupedCount == 1 &&
         location != null &&
         location.isNotEmpty &&
@@ -356,6 +366,18 @@ class SafetyEventCard extends StatelessWidget {
     return areas.isEmpty
         ? 'Obszar nieustalony'
         : areas.map((r) => regions[r] ?? r).join(', ');
+  }
+
+  Widget _areaMetadata(BuildContext context) {
+    Widget label(String value) => _metadata(
+      context,
+      Icons.place_outlined,
+      value,
+      maxLines: compact ? 2 : null,
+    );
+    final codes = mapEventTerytCodes(event);
+    if (codes.isEmpty || groupedCount > 1) return label(_areaLabel());
+    return TerytAreaPreview(codes: codes, builder: label);
   }
 
   Widget _metadata(
@@ -468,12 +490,7 @@ class SafetyEventCard extends StatelessWidget {
                   ),
                 ],
                 const SizedBox(height: 8),
-                _metadata(
-                  context,
-                  Icons.place_outlined,
-                  _areaLabel(),
-                  maxLines: compact ? 2 : null,
-                ),
+                _areaMetadata(context),
                 const SizedBox(height: 4),
                 _metadata(context, Icons.schedule, _timeLabel()),
                 if (instruction != null) ...[
