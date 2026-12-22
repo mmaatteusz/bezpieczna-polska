@@ -64,14 +64,18 @@ List<List<int>> neptunMarkerGroups(
 }
 
 /// Keep existing approximate source positions unchanged. Reduce badge size
-/// only where screen-space spacing is tight, and retain counts at coincident
-/// or very close locations. Touch targets keep their original radius.
+/// only where screen-space spacing is tight. Only nearly coincident
+/// positions need a shared pictogram badge; touch targets stay unchanged.
 List<({List<int> members, double scale})> neptunMarkerLayout(
   List<Point> positions,
   double pixelRatio,
 ) {
-  const minScale = 0.7;
-  final groups = neptunMarkerGroups(positions, pixelRatio, minScale: minScale);
+  const groupingScale = 0.45;
+  final groups = neptunMarkerGroups(
+    positions,
+    pixelRatio,
+    minScale: groupingScale,
+  );
   final fullSpacing = 2 * neptunMarkerHitRadius * pixelRatio;
   return [
     for (final group in groups)
@@ -98,7 +102,7 @@ double _neptunBadgeScale(
   }
   final ratio = sqrt(closestSquared) / fullSpacing;
   // Quantize down so a tiny camera adjustment does not redraw every badge.
-  return ((ratio * 20).floor() / 20).clamp(0.7, 1.0).toDouble();
+  return ((ratio * 20).floor() / 20).clamp(0.55, 1.0).toDouble();
 }
 
 Future<Uint8List> neptunIconPng(
@@ -112,6 +116,60 @@ Future<Uint8List> neptunIconPng(
     type,
     count: count,
   ).paint(Canvas(recorder), Size.square(size.toDouble()));
+  return _neptunEncodedPicture(recorder, size);
+}
+
+/// A group shares one existing approximate location. Show pictograms instead
+/// of a number. The tap opens the complete list, including any extra entries.
+List<String> neptunGroupGlyphs(List<String> types) {
+  final sorted = [
+    for (final type in types)
+      neptunMarkerTypes.contains(type) ? type : 'unknown',
+  ]..sort();
+  if (sorted.length <= 4) return sorted;
+  return [...sorted.take(3), 'more'];
+}
+
+Future<Uint8List> neptunGroupIconPng(
+  List<String> glyphs, {
+  double pixelRatio = 1,
+}) async {
+  final size = (40 * pixelRatio).ceil();
+  final recorder = ui.PictureRecorder();
+  final canvas = Canvas(recorder)..scale(size / 40);
+  final border = RRect.fromLTRBR(1, 1, 39, 39, const Radius.circular(9));
+  canvas.drawRRect(border, Paint()..color = const Color(0xff16212c));
+  canvas.drawRRect(
+    border,
+    Paint()
+      ..color = const Color(0xfff4ad53)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.8,
+  );
+  for (var index = 0; index < glyphs.length; index++) {
+    final x = (index % 2) * 18.0 + 2;
+    final y = glyphs.length == 2 ? 11.0 : (index ~/ 2) * 18.0 + 2;
+    canvas.save();
+    canvas.translate(x, y);
+    if (glyphs[index] == 'more') {
+      final paint = Paint()
+        ..color = const Color(0xfffbfcff)
+        ..strokeWidth = 1.7
+        ..strokeCap = StrokeCap.round;
+      canvas.drawLine(const Offset(5, 9), const Offset(13, 9), paint);
+      canvas.drawLine(const Offset(9, 5), const Offset(9, 13), paint);
+    } else {
+      _MarkerPainter(glyphs[index]).paint(canvas, const Size.square(18));
+    }
+    canvas.restore();
+  }
+  return _neptunEncodedPicture(recorder, size);
+}
+
+Future<Uint8List> _neptunEncodedPicture(
+  ui.PictureRecorder recorder,
+  int size,
+) async {
   final picture = recorder.endRecording();
   try {
     final image = await picture.toImage(size, size);
