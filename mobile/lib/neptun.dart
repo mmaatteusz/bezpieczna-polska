@@ -776,7 +776,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   bool syncPending = false;
   String? _liveLayerSignature, _historyLayerSignature;
   List<Map<String, dynamic>> _liveMarkers = const [];
-  final _clusterIcons = <int>{};
+  final _clusterIcons = <String>{};
   bool _hasGroupedMarkers = false;
   bool _hasPulseMarkers = false;
   bool _allowMotion = false;
@@ -1230,7 +1230,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       final layout = neptunMarkerLayout(projected, projectionScale);
       final features = <Map<String, dynamic>>[];
       final options = <SymbolOptions>[];
-      final counts = <int>{};
+      final groupIcons = <String, List<String>>{};
       for (final entry in layout) {
         final group = entry.members;
         final anchor = visible[group.first];
@@ -1239,8 +1239,12 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         if (count == 1) {
           features.add(anchor);
         } else {
-          counts.add(count);
-          image = 'neptun-cluster-$count';
+          final glyphs = neptunGroupGlyphs([
+            for (final index in group)
+              visible[index]['properties']['type'] as String,
+          ]);
+          image = 'neptun-group-${glyphs.join('-')}';
+          groupIcons[image] = glyphs;
           features.add({
             ...anchor,
             'properties': {
@@ -1264,18 +1268,19 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       final signature = jsonEncode([
         features,
         [for (final entry in layout) entry.scale],
+        groupIcons.keys.toList(),
       ]);
       if (lastSymbolSignature == signature) return;
-      for (final count in counts.difference(_clusterIcons)) {
-        final icon = await neptunIconPng(
-          'cluster',
+      for (final entry in groupIcons.entries) {
+        if (_clusterIcons.contains(entry.key)) continue;
+        final icon = await neptunGroupIconPng(
+          entry.value,
           pixelRatio: pixelRatio,
-          count: count,
         );
         if (!mounted || !ready || controller != c) return;
-        await c.addImage('neptun-cluster-$count', icon);
+        await c.addImage(entry.key, icon);
         if (!mounted || !ready || controller != c) return;
-        _clusterIcons.add(count);
+        _clusterIcons.add(entry.key);
       }
       if (cameraMoving || !identical(markers, _liveMarkers)) return;
       await c.clearSymbols();
@@ -1288,7 +1293,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       });
       if (!mounted || !ready || controller != c) return;
       lastSymbolSignature = signature;
-      final hasGroups = counts.isNotEmpty;
+      final hasGroups = groupIcons.isNotEmpty;
       if (_hasGroupedMarkers != hasGroups) {
         setState(() => _hasGroupedMarkers = hasGroups);
       }
@@ -2050,7 +2055,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           circleOpacity: 0.001,
         ),
       );
-      // Entries and count badges are spaced before their bitmaps are placed.
+      // Entries and group pictograms are spaced before their bitmaps are placed.
       await c.setSymbolIconAllowOverlap(true);
       await c.setSymbolIconIgnorePlacement(true);
       if (!mounted || controller != c) return;
@@ -2135,7 +2140,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Text(
-            'Stuknij licznik na mapie, aby zobaczyć wpisy w grupie.',
+            'Stuknij skupisko ikon, aby zobaczyć wszystkie wpisy w grupie.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
