@@ -6,7 +6,11 @@ import 'dart:ui' as ui;
 import 'package:bezpieczna_polska/model.dart';
 import 'package:bezpieczna_polska/neptun.dart';
 import 'package:bezpieczna_polska/neptun_markers.dart'
-    show neptunMarkerGroups, neptunMarkerLayout;
+    show
+        neptunGroupGlyphs,
+        neptunGroupIconPng,
+        neptunMarkerGroups,
+        neptunMarkerLayout;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -278,6 +282,34 @@ void main() {
       [for (final entry in layout) entry.scale],
     );
     expect(neptunMarkerLayout([], 1), isEmpty);
+    final close = neptunMarkerLayout(const [Point(0, 0), Point(20, 0)], 1);
+    expect(
+      [for (final entry in close) entry.members],
+      [
+        [0],
+        [1],
+      ],
+    );
+    expect([for (final entry in close) entry.scale], [0.55, 0.55]);
+  });
+
+  test('NEPTUN grouped badge uses pictograms', () async {
+    final glyphs = neptunGroupGlyphs(['unknown', 'uav', 'uav']);
+    expect(glyphs, ['uav', 'uav', 'unknown']);
+    expect(neptunGroupGlyphs(List.filled(6, 'uav')), [
+      'uav',
+      'uav',
+      'uav',
+      'more',
+    ]);
+    final codec = await ui.instantiateImageCodec(
+      await neptunGroupIconPng(glyphs, pixelRatio: 3),
+    );
+    final frame = await codec.getNextFrame();
+    expect(frame.image.width, 120);
+    expect(frame.image.height, 120);
+    frame.image.dispose();
+    codec.dispose();
   });
 
   test('NEPTUN pulse expands and fades within a fixed ring', () {
