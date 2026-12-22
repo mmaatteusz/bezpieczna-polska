@@ -1227,11 +1227,12 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           ? const <Point>[]
           : await c.toScreenLocationBatch(positions);
       if (!mounted || !ready || controller != c || cameraMoving) return;
-      final groups = neptunMarkerGroups(projected, projectionScale);
+      final layout = neptunMarkerLayout(projected, projectionScale);
       final features = <Map<String, dynamic>>[];
       final options = <SymbolOptions>[];
       final counts = <int>{};
-      for (final group in groups) {
+      for (final entry in layout) {
+        final group = entry.members;
         final anchor = visible[group.first];
         final count = group.length;
         var image = neptunMapIconId(anchor['properties']['type'] as String);
@@ -1255,12 +1256,15 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           SymbolOptions(
             geometry: positions[group.first],
             iconImage: image,
-            iconSize: 1,
+            iconSize: entry.scale,
             iconAnchor: 'center',
           ),
         );
       }
-      final signature = jsonEncode(features);
+      final signature = jsonEncode([
+        features,
+        [for (final entry in layout) entry.scale],
+      ]);
       if (lastSymbolSignature == signature) return;
       for (final count in counts.difference(_clusterIcons)) {
         final icon = await neptunIconPng(
