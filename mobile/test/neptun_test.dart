@@ -5,7 +5,8 @@ import 'dart:ui' as ui;
 
 import 'package:bezpieczna_polska/model.dart';
 import 'package:bezpieczna_polska/neptun.dart';
-import 'package:bezpieczna_polska/neptun_markers.dart' show neptunMarkerGroups;
+import 'package:bezpieczna_polska/neptun_markers.dart'
+    show neptunMarkerGroups, neptunMarkerLayout;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -251,6 +252,32 @@ void main() {
       [2],
       [3],
     ]);
+  });
+
+  test('NEPTUN adaptive layout shrinks only nearby badges', () {
+    const points = [Point(0, 0), Point(0, 0), Point(29, 0), Point(100, 0)];
+    final layout = neptunMarkerLayout(points, 1);
+    expect(
+      [for (final entry in layout) entry.members],
+      [
+        [0, 1],
+        [2],
+        [3],
+      ],
+    );
+    expect(layout[0].scale, 0.8);
+    expect(layout[1].scale, 0.8);
+    expect(layout[2].scale, 1);
+    final scaled = neptunMarkerLayout([for (final p in points) p * 3], 3);
+    expect(
+      [for (final entry in scaled) entry.members],
+      [for (final entry in layout) entry.members],
+    );
+    expect(
+      [for (final entry in scaled) entry.scale],
+      [for (final entry in layout) entry.scale],
+    );
+    expect(neptunMarkerLayout([], 1), isEmpty);
   });
 
   test('NEPTUN pulse expands and fades within a fixed ring', () {
