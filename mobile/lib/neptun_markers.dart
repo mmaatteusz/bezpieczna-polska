@@ -1,4 +1,4 @@
-import 'dart:math' show Point;
+import 'dart:math' show Point, sqrt;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -33,9 +33,13 @@ const neptunMarkerHitRadius = 18.0;
 
 /// Keep grouped markers at a source position. The touch area surrounds the
 /// visible 29-pixel badge and sets the spacing between separate icons.
-List<List<int>> neptunMarkerGroups(List<Point> positions, double pixelRatio) {
+List<List<int>> neptunMarkerGroups(
+  List<Point> positions,
+  double pixelRatio, {
+  double minScale = 1,
+}) {
   final groups = <List<int>>[];
-  final spacing = 2 * neptunMarkerHitRadius * pixelRatio;
+  final spacing = 2 * neptunMarkerHitRadius * pixelRatio * minScale;
   for (var index = 0; index < positions.length; index++) {
     final position = positions[index];
     List<int>? nearest;
@@ -57,6 +61,44 @@ List<List<int>> neptunMarkerGroups(List<Point> positions, double pixelRatio) {
     }
   }
   return groups;
+}
+
+/// Keep existing approximate source positions unchanged. Reduce badge size
+/// only where screen-space spacing is tight, and retain counts at coincident
+/// or very close locations. Touch targets keep their original radius.
+List<({List<int> members, double scale})> neptunMarkerLayout(
+  List<Point> positions,
+  double pixelRatio,
+) {
+  const minScale = 0.7;
+  final groups = neptunMarkerGroups(positions, pixelRatio, minScale: minScale);
+  final fullSpacing = 2 * neptunMarkerHitRadius * pixelRatio;
+  return [
+    for (final group in groups)
+      (
+        members: group,
+        scale: _neptunBadgeScale(group, groups, positions, fullSpacing),
+      ),
+  ];
+}
+
+double _neptunBadgeScale(
+  List<int> group,
+  List<List<int>> groups,
+  List<Point> positions,
+  double fullSpacing,
+) {
+  final center = positions[group.first];
+  var closestSquared = fullSpacing * fullSpacing;
+  for (final other in groups) {
+    if (identical(group, other)) continue;
+    final delta = center - positions[other.first];
+    final distanceSquared = (delta.x * delta.x + delta.y * delta.y).toDouble();
+    if (distanceSquared < closestSquared) closestSquared = distanceSquared;
+  }
+  final ratio = sqrt(closestSquared) / fullSpacing;
+  // Quantize down so a tiny camera adjustment does not redraw every badge.
+  return ((ratio * 20).floor() / 20).clamp(0.7, 1.0).toDouble();
 }
 
 Future<Uint8List> neptunIconPng(
