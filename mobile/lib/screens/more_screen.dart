@@ -9,6 +9,7 @@ import '../push_notifications.dart';
 import '../security_levels.dart';
 import '../shelter_panel.dart';
 import '../watched_locations_panel.dart';
+import 'investment_map.dart';
 
 class MoreScreen extends StatelessWidget {
   final DataRepository repository;
@@ -103,6 +104,16 @@ class MoreScreen extends StatelessWidget {
                         repository: repository,
                         openSource: openLink,
                       ),
+                    ),
+                  ),
+                ),
+                _MenuRow(
+                  icon: Icons.construction_outlined,
+                  title: 'Mapa inwestycji',
+                  subtitle: 'Sprawy budowlane i działki w rejestrze GUNB',
+                  onTap: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(
+                      builder: (_) => const InvestmentMap(),
                     ),
                   ),
                 ),
