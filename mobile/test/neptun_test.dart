@@ -246,7 +246,7 @@ void main() {
   });
 
   test('NEPTUN keeps close icons grouped and separates visible badges', () {
-    const positions = [Point(0, 0), Point(0, 0), Point(20, 0), Point(38, 0)];
+    const positions = [Point(0, 0), Point(0, 0), Point(20, 0), Point(45, 0)];
     const grouped = [
       [0, 1, 2],
       [3],
@@ -258,6 +258,44 @@ void main() {
       [2],
       [3],
     ]);
+  });
+
+  test('B keeps adjacent rows distinct and merges intersecting badges', () {
+    for (final scale in [1.0, 2.0, 3.5]) {
+      List<List<int>> groups(int x, int y) => neptunMarkerGroups([
+        for (final p in [
+          const Point(0, 0),
+          const Point(0, 0),
+          Point(x, y),
+          Point(x, y),
+        ])
+          Point<double>(p.x * scale, p.y * scale),
+      ], scale);
+      expect(groups(48, 0), [
+        [0, 1, 2, 3],
+      ]);
+      expect(groups(54, 0), [
+        [0, 1],
+        [2, 3],
+      ]);
+      expect(groups(0, 38), [
+        [0, 1],
+        [2, 3],
+      ]);
+    }
+  });
+
+  test('B reserves a separate numeric column for larger groups', () async {
+    for (final count in [2, 12, 123]) {
+      final codec = await ui.instantiateImageCodec(
+        await neptunIconPng('mixed', count: count, pixelRatio: 2),
+      );
+      final frame = await codec.getNextFrame();
+      expect(frame.image.width, 96 + 16 * (count.toString().length - 1));
+      expect(frame.image.height, 64);
+      frame.image.dispose();
+      codec.dispose();
+    }
   });
 
   test('NEPTUN pulse expands and fades within a fixed ring', () {

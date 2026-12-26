@@ -58,23 +58,42 @@ List<List<int>> neptunMarkerGroups(List<Point> positions, double pixelRatio) {
       nearest.add(index);
     }
   }
+  // A group is wider than a single glyph. Only merge if its actual
+  // rectangle would collide. Recheck after a merge widens the anchor.
+  double halfWidth(int n) => n == 1 ? 16 : neptunBadgeWidth(n) / 2;
+  for (var i = 0; i < groups.length; i++) {
+    final a = positions[groups[i].first];
+    for (var j = i + 1; j < groups.length; j++) {
+      final b = positions[groups[j].first];
+      if ((a.y - b.y).abs() >= 34 * pixelRatio) continue;
+      final gap = halfWidth(groups[i].length) + halfWidth(groups[j].length) + 3;
+      if ((a.x - b.x).abs() >= gap * pixelRatio) continue;
+      groups[i].addAll(groups.removeAt(j));
+      i = -1;
+      break;
+    }
+  }
   return groups;
 }
+
+double neptunBadgeWidth(int count) => 48.0 + 8 * (count.toString().length - 1);
 
 Future<Uint8List> neptunIconPng(
   String type, {
   double pixelRatio = 1,
   int? count,
 }) async {
-  final size = (40 * pixelRatio).ceil();
+  final width = ((count == null ? 40 : neptunBadgeWidth(count)) * pixelRatio)
+      .ceil();
+  final height = ((count == null ? 40 : 32) * pixelRatio).ceil();
   final recorder = ui.PictureRecorder();
   _MarkerPainter(
     type,
     count: count,
-  ).paint(Canvas(recorder), Size.square(size.toDouble()));
+  ).paint(Canvas(recorder), Size(width.toDouble(), height.toDouble()));
   final picture = recorder.endRecording();
   try {
-    final image = await picture.toImage(size, size);
+    final image = await picture.toImage(width, height);
     try {
       final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
       if (bytes == null) {
@@ -108,39 +127,65 @@ class _MarkerPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    final value = count;
+    final width = value == null ? 40.0 : neptunBadgeWidth(value);
+    final height = value == null ? 40.0 : 32.0;
     canvas.save();
-    canvas.scale(size.width / 40, size.height / 40);
-
-    const ink = Color(0xff101c29);
-    final accent = neptunMarkerAccent(type);
+    canvas.scale(size.width / width, size.height / height);
+    const ink = Color(0xff10202c);
+    final accent = type == 'mixed'
+        ? const Color(0xffcedce7)
+        : neptunMarkerAccent(type);
+    final history = type.startsWith('history-');
+    if (!history) {
+      final shape = value == null
+          ? RRect.fromRectAndRadius(
+              const Rect.fromLTWH(5, 5, 30, 30),
+              const Radius.circular(15),
+            )
+          : RRect.fromRectAndRadius(
+              Rect.fromLTWH(1, 1, width - 2, 30),
+              const Radius.circular(11),
+            );
+      canvas.drawRRect(shape, Paint()..color = ink);
+      canvas.drawRRect(
+        shape,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.3
+          ..color = value == null ? const Color(0xff678394) : accent,
+      );
+    }
     canvas.save();
-    canvas.translate(20, 20);
-    canvas.scale(1.25);
+    canvas.translate(value == null ? 20 : 14, height / 2);
+    canvas.scale(
+      history
+          ? 1.25
+          : value == null
+          ? 0.86
+          : 0.76,
+    );
     canvas.translate(-20, -20);
-    _symbol(canvas, ink, ink, true);
+    if (history) _symbol(canvas, ink, ink, true);
     _symbol(canvas, const Color(0xfffbfcff), accent, false);
     canvas.restore();
-
-    if (count case final value?) {
-      const corner = Offset(30, 10);
-      final fill = Paint()..color = ink;
-      canvas.drawCircle(corner, 9, fill);
-      canvas.drawCircle(corner, 7.6, fill..color = accent);
+    if (value != null) {
       final label = TextPainter(
         text: TextSpan(
           text: '$value',
-          style: const TextStyle(
+          style: TextStyle(
             height: 1,
-            fontSize: 11,
+            fontSize: 14,
             fontWeight: FontWeight.w800,
-            color: ink,
+            color: accent,
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
       canvas.save();
-      canvas.translate(corner.dx, corner.dy);
-      if (label.width > 13) canvas.scale(13 / label.width);
+      canvas.translate((26 + width - 4) / 2, height / 2);
+      final available = width - 30;
+      if (label.width > available) canvas.scale(available / label.width);
       label.paint(canvas, Offset(-label.width / 2, -label.height / 2));
       canvas.restore();
       label.dispose();
