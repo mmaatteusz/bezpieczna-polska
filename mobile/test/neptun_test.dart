@@ -246,12 +246,18 @@ void main() {
   });
 
   test('NEPTUN keeps close icons grouped and separates visible badges', () {
-    const positions = [Point(0, 0), Point(0, 0), Point(20, 0), Point(45, 0)];
+    const positions = [Point(0, 0), Point(0, 0), Point(23, 0), Point(45, 0)];
     const grouped = [
       [0, 1, 2],
       [3],
     ];
     expect(neptunMarkerGroups(positions, 1), grouped);
+    expect(
+      neptunMarkerGroups(const [Point(0, 0), Point(0, 0), Point(40, 0)], 1),
+      [
+        [0, 1, 2],
+      ],
+    );
     expect(neptunMarkerGroups([for (final p in positions) p * 3], 3), grouped);
     expect(neptunMarkerGroups([for (final p in positions) p * 2], 1), [
       [0, 1],
