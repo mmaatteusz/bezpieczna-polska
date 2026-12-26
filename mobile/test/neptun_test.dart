@@ -6,11 +6,7 @@ import 'dart:ui' as ui;
 import 'package:bezpieczna_polska/model.dart';
 import 'package:bezpieczna_polska/neptun.dart';
 import 'package:bezpieczna_polska/neptun_markers.dart'
-    show
-        neptunGroupGlyphs,
-        neptunGroupIconPng,
-        neptunMarkerGroups,
-        neptunMarkerLayout;
+    show neptunGroupType, neptunMarkerGroups;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -243,6 +239,12 @@ void main() {
     }
   });
 
+  test('NEPTUN shows one category only for uniform groups', () {
+    expect(neptunGroupType(['uav', 'uav']), 'uav');
+    expect(neptunGroupType(['fpv', 'uav']), 'mixed');
+    expect(neptunGroupType(['uav', 'fpv']), 'mixed');
+  });
+
   test('NEPTUN keeps close icons grouped and separates visible badges', () {
     const positions = [Point(0, 0), Point(0, 0), Point(20, 0), Point(38, 0)];
     const grouped = [
@@ -256,60 +258,6 @@ void main() {
       [2],
       [3],
     ]);
-  });
-
-  test('NEPTUN adaptive layout shrinks only nearby badges', () {
-    const points = [Point(0, 0), Point(0, 0), Point(29, 0), Point(100, 0)];
-    final layout = neptunMarkerLayout(points, 1);
-    expect(
-      [for (final entry in layout) entry.members],
-      [
-        [0, 1],
-        [2],
-        [3],
-      ],
-    );
-    expect(layout[0].scale, 0.8);
-    expect(layout[1].scale, 0.8);
-    expect(layout[2].scale, 1);
-    final scaled = neptunMarkerLayout([for (final p in points) p * 3], 3);
-    expect(
-      [for (final entry in scaled) entry.members],
-      [for (final entry in layout) entry.members],
-    );
-    expect(
-      [for (final entry in scaled) entry.scale],
-      [for (final entry in layout) entry.scale],
-    );
-    expect(neptunMarkerLayout([], 1), isEmpty);
-    final close = neptunMarkerLayout(const [Point(0, 0), Point(20, 0)], 1);
-    expect(
-      [for (final entry in close) entry.members],
-      [
-        [0],
-        [1],
-      ],
-    );
-    expect([for (final entry in close) entry.scale], [0.55, 0.55]);
-  });
-
-  test('NEPTUN grouped badge uses pictograms', () async {
-    final glyphs = neptunGroupGlyphs(['unknown', 'uav', 'uav']);
-    expect(glyphs, ['uav', 'uav', 'unknown']);
-    expect(neptunGroupGlyphs(List.filled(6, 'uav')), [
-      'uav',
-      'uav',
-      'uav',
-      'more',
-    ]);
-    final codec = await ui.instantiateImageCodec(
-      await neptunGroupIconPng(glyphs, pixelRatio: 3),
-    );
-    final frame = await codec.getNextFrame();
-    expect(frame.image.width, 120);
-    expect(frame.image.height, 120);
-    frame.image.dispose();
-    codec.dispose();
   });
 
   test('NEPTUN pulse expands and fades within a fixed ring', () {
