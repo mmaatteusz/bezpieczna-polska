@@ -686,7 +686,7 @@ class _NeptunScreenState extends State<NeptunScreen> {
               ),
               NeptunMap(
                 data: snapshot,
-                animateLive: isLive,
+                animateLive: false,
                 client: widget.repository.client,
                 poland: poland,
                 ukraine: ukraine,
@@ -1227,24 +1227,23 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           ? const <Point>[]
           : await c.toScreenLocationBatch(positions);
       if (!mounted || !ready || controller != c || cameraMoving) return;
-      final layout = neptunMarkerLayout(projected, projectionScale);
+      final groups = neptunMarkerGroups(projected, projectionScale);
       final features = <Map<String, dynamic>>[];
       final options = <SymbolOptions>[];
-      final groupIcons = <String, List<String>>{};
-      for (final entry in layout) {
-        final group = entry.members;
+      final groupIcons = <String, (String, int)>{};
+      for (final group in groups) {
         final anchor = visible[group.first];
         final count = group.length;
         var image = neptunMapIconId(anchor['properties']['type'] as String);
         if (count == 1) {
           features.add(anchor);
         } else {
-          final glyphs = neptunGroupGlyphs([
+          final type = neptunGroupType([
             for (final index in group)
               visible[index]['properties']['type'] as String,
           ]);
-          image = 'neptun-group-${glyphs.join('-')}';
-          groupIcons[image] = glyphs;
+          image = 'neptun-group-$type-$count';
+          groupIcons[image] = (type, count);
           features.add({
             ...anchor,
             'properties': {
@@ -1260,21 +1259,18 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           SymbolOptions(
             geometry: positions[group.first],
             iconImage: image,
-            iconSize: entry.scale,
+            iconSize: 1,
             iconAnchor: 'center',
           ),
         );
       }
-      final signature = jsonEncode([
-        features,
-        [for (final entry in layout) entry.scale],
-        groupIcons.keys.toList(),
-      ]);
+      final signature = jsonEncode([features, groupIcons.keys.toList()]);
       if (lastSymbolSignature == signature) return;
       for (final entry in groupIcons.entries) {
         if (_clusterIcons.contains(entry.key)) continue;
-        final icon = await neptunGroupIconPng(
-          entry.value,
+        final icon = await neptunIconPng(
+          entry.value.$1,
+          count: entry.value.$2,
           pixelRatio: pixelRatio,
         );
         if (!mounted || !ready || controller != c) return;
@@ -2140,7 +2136,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Text(
-            'Stuknij skupisko ikon, aby zobaczyć wszystkie wpisy w grupie.',
+            'Stuknij ikonę z liczbą, aby zobaczyć wpisy w grupie.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
