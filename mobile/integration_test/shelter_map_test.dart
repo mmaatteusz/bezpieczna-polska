@@ -568,6 +568,13 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Wpisy na mapie'), findsOneWidget);
+    await tester.tap(find.text('Legenda'));
+    await tester.pumpAndSettle();
+    expect(find.text('Legenda NEPTUN'), findsOneWidget);
+    expect(find.text('Grupa różnych wpisów'), findsOneWidget);
+    expect(find.text('Eurostat / EUROCONTROL'), findsNothing);
+    await tester.tap(find.byTooltip('Zamknij'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Wpisy na mapie'));
     await tester.pumpAndSettle();
     expect(find.text('Test listy'), findsOneWidget);

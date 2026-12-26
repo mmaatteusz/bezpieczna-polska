@@ -2010,7 +2010,9 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     _basemapLabelAnchor = null;
     try {
       final layers = await c.getLayerIds();
-      _basemapLabelAnchor = neptunBasemapLabelAnchor(layers.whereType<String>());
+      _basemapLabelAnchor = neptunBasemapLabelAnchor(
+        layers.whereType<String>(),
+      );
     } catch (_) {
       // Keep warning fills translucent if a custom style has no known labels.
     }
@@ -2165,70 +2167,68 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         ),
       ],
     );
-    final legend = ExpansionTile(
-      initiallyExpanded: _panel == 2,
-      title: const Text('Legenda mapy'),
-      subtitle: const Text('Pozycje zagrożeń są przybliżone'),
-      tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-      childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-      expandedCrossAxisAlignment: CrossAxisAlignment.start,
+    final legend = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Wrap(
-          spacing: 14,
-          runSpacing: 4,
-          children: [
-            for (final type in neptunMarkerTypes)
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  NeptunMarkerGlyph(type: type, size: 32),
-                  Text(neptunTypeLabel(type)),
-                ],
-              ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        const Text(
-          'Liczba obok ikony oznacza liczbę wpisów w grupie. Fioletowa linia oznacza ślad historyczny.',
-        ),
+        const Text('Pozycje zagrożeń są przybliżone'),
         const SizedBox(height: 8),
-        const Text(
-          'Większe turkusowe koło oznacza więcej lotów w danym miesiącu.',
-        ),
-        const SizedBox(height: 4),
-        const Text(
-          'Obrysy CTR pokazują zasięg orientacyjny z podanego wydania. Dane OpenAIP / AirspaceConverter, CC BY-NC-SA 4.0.',
-        ),
-        if (widget.openSource != null)
-          Wrap(
-            children: [
-              TextButton(
-                onPressed: () =>
-                    widget.openSource!('https://ourairports.com/data/'),
-                child: const Text('OurAirports'),
-              ),
-              TextButton(
-                onPressed: () => widget.openSource!(
-                  'https://alus.it/AirspaceConverter/countries/pl.php',
-                ),
-                child: const Text('OpenAIP / AirspaceConverter'),
-              ),
-              TextButton(
-                onPressed: () => widget.openSource!(
-                  'https://creativecommons.org/licenses/by-nc-sa/4.0/',
-                ),
-                child: const Text('Licencja danych CTR'),
-              ),
-              TextButton(
-                onPressed: () => widget.openSource!(
-                  'https://ec.europa.eu/eurostat/databrowser/view/avia_tf_airpm/default/table',
-                ),
-                child: const Text('Eurostat / EUROCONTROL'),
-              ),
-            ],
+        for (final type in neptunMarkerTypes)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            leading: NeptunMarkerGlyph(type: type, size: 36),
+            title: Text(neptunTypeLabel(type)),
           ),
+        const Divider(),
+        const ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: NeptunMarkerGlyph(type: 'mixed', size: 36),
+          title: Text('Grupa różnych wpisów'),
+        ),
+        const Text('Liczba obok ikony oznacza liczbę wpisów w grupie.'),
+        const SizedBox(height: 8),
+        const Text('Fioletowa linia oznacza ślad historyczny.'),
       ],
     );
+    final aviationInfo = <Widget>[
+      const SizedBox(height: 8),
+      const Text(
+        'Większe turkusowe koło oznacza więcej lotów w danym miesiącu.',
+      ),
+      const SizedBox(height: 4),
+      const Text(
+        'Obrysy CTR pokazują zasięg orientacyjny z podanego wydania. Dane OpenAIP / AirspaceConverter, CC BY-NC-SA 4.0.',
+      ),
+      if (widget.openSource != null)
+        Wrap(
+          children: [
+            TextButton(
+              onPressed: () =>
+                  widget.openSource!('https://ourairports.com/data/'),
+              child: const Text('OurAirports'),
+            ),
+            TextButton(
+              onPressed: () => widget.openSource!(
+                'https://alus.it/AirspaceConverter/countries/pl.php',
+              ),
+              child: const Text('OpenAIP / AirspaceConverter'),
+            ),
+            TextButton(
+              onPressed: () => widget.openSource!(
+                'https://creativecommons.org/licenses/by-nc-sa/4.0/',
+              ),
+              child: const Text('Licencja danych CTR'),
+            ),
+            TextButton(
+              onPressed: () => widget.openSource!(
+                'https://ec.europa.eu/eurostat/databrowser/view/avia_tf_airpm/default/table',
+              ),
+              child: const Text('Eurostat / EUROCONTROL'),
+            ),
+          ],
+        ),
+    ];
     final tools = <Widget>[
       if (widget.entries != null)
         Wrap(
@@ -2338,7 +2338,12 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
                   icon: const Icon(Icons.open_in_new),
                 ),
         ),
-      if (widget.entries == null) legend,
+      ...aviationInfo,
+      if (widget.entries == null)
+        ExpansionTile(
+          title: const Text('Legenda NEPTUN'),
+          children: [legend],
+        ),
       if (error != null) Text(error!),
     ];
     if (widget.entries == null) {
@@ -2447,7 +2452,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
                                   [
                                     'Warstwy i narzędzia',
                                     'Wpisy i historia',
-                                    'Legenda',
+                                    'Legenda NEPTUN',
                                   ][_panel!],
                                 ),
                                 trailing: IconButton(
@@ -2468,25 +2473,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
                                 ),
                                 children: switch (_panel) {
                                   1 => widget.entries!,
-                                  2 => [
-                                    legend,
-                                    if (widget.showWarnings) ...[
-                                      for (final entry
-                                          in neptunWarningColors.entries)
-                                        warningKey(
-                                          entry.value,
-                                          'Polska · poziom ${entry.key}',
-                                        ),
-                                      warningKey(
-                                        neptunUkraineWarningColor,
-                                        'Ukraina · alarm',
-                                      ),
-                                      warningKey(
-                                        neptunStaleWarningColor,
-                                        'Aktualność niepotwierdzona',
-                                      ),
-                                    ],
-                                  ],
+                                  2 => [legend],
                                   _ => tools,
                                 },
                               ),
