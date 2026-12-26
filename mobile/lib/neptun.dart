@@ -686,7 +686,7 @@ class _NeptunScreenState extends State<NeptunScreen> {
               ),
               NeptunMap(
                 data: snapshot,
-                animateLive: isLive,
+                animateLive: false,
                 client: widget.repository.client,
                 poland: poland,
                 ukraine: ukraine,
@@ -776,7 +776,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   bool syncPending = false;
   String? _liveLayerSignature, _historyLayerSignature;
   List<Map<String, dynamic>> _liveMarkers = const [];
-  final _clusterIcons = <int>{};
+  final _clusterIcons = <String>{};
   bool _hasGroupedMarkers = false;
   bool _hasPulseMarkers = false;
   bool _allowMotion = false;
@@ -1230,7 +1230,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       final groups = neptunMarkerGroups(projected, projectionScale);
       final features = <Map<String, dynamic>>[];
       final options = <SymbolOptions>[];
-      final counts = <int>{};
+      final groupIcons = <String, (String, int)>{};
       for (final group in groups) {
         final anchor = visible[group.first];
         final count = group.length;
@@ -1238,8 +1238,12 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         if (count == 1) {
           features.add(anchor);
         } else {
-          counts.add(count);
-          image = 'neptun-cluster-$count';
+          final type = neptunGroupType([
+            for (final index in group)
+              visible[index]['properties']['type'] as String,
+          ]);
+          image = 'neptun-group-$type-$count';
+          groupIcons[image] = (type, count);
           features.add({
             ...anchor,
             'properties': {
@@ -1260,18 +1264,19 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           ),
         );
       }
-      final signature = jsonEncode(features);
+      final signature = jsonEncode([features, groupIcons.keys.toList()]);
       if (lastSymbolSignature == signature) return;
-      for (final count in counts.difference(_clusterIcons)) {
+      for (final entry in groupIcons.entries) {
+        if (_clusterIcons.contains(entry.key)) continue;
         final icon = await neptunIconPng(
-          'cluster',
+          entry.value.$1,
+          count: entry.value.$2,
           pixelRatio: pixelRatio,
-          count: count,
         );
         if (!mounted || !ready || controller != c) return;
-        await c.addImage('neptun-cluster-$count', icon);
+        await c.addImage(entry.key, icon);
         if (!mounted || !ready || controller != c) return;
-        _clusterIcons.add(count);
+        _clusterIcons.add(entry.key);
       }
       if (cameraMoving || !identical(markers, _liveMarkers)) return;
       await c.clearSymbols();
@@ -1284,7 +1289,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
       });
       if (!mounted || !ready || controller != c) return;
       lastSymbolSignature = signature;
-      final hasGroups = counts.isNotEmpty;
+      final hasGroups = groupIcons.isNotEmpty;
       if (_hasGroupedMarkers != hasGroups) {
         setState(() => _hasGroupedMarkers = hasGroups);
       }
@@ -2046,7 +2051,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           circleOpacity: 0.001,
         ),
       );
-      // Entries and count badges are spaced before their bitmaps are placed.
+      // Entries and group pictograms are spaced before their bitmaps are placed.
       await c.setSymbolIconAllowOverlap(true);
       await c.setSymbolIconIgnorePlacement(true);
       if (!mounted || controller != c) return;
@@ -2131,7 +2136,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Text(
-            'Stuknij licznik na mapie, aby zobaczyć wpisy w grupie.',
+            'Stuknij ikonę z liczbą, aby zobaczyć wpisy w grupie.',
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),

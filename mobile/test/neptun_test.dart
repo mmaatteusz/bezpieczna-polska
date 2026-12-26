@@ -5,7 +5,8 @@ import 'dart:ui' as ui;
 
 import 'package:bezpieczna_polska/model.dart';
 import 'package:bezpieczna_polska/neptun.dart';
-import 'package:bezpieczna_polska/neptun_markers.dart' show neptunMarkerGroups;
+import 'package:bezpieczna_polska/neptun_markers.dart'
+    show neptunGroupType, neptunMarkerGroups;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -236,6 +237,12 @@ void main() {
       expect(feature['geometry'], markers.single['geometry']);
       expect(feature['properties']['pulse'], isFalse);
     }
+  });
+
+  test('NEPTUN shows one category only for uniform groups', () {
+    expect(neptunGroupType(['uav', 'uav']), 'uav');
+    expect(neptunGroupType(['fpv', 'uav']), 'mixed');
+    expect(neptunGroupType(['uav', 'fpv']), 'mixed');
   });
 
   test('NEPTUN keeps close icons grouped and separates visible badges', () {

@@ -31,8 +31,10 @@ Color neptunMarkerAccent(String type) => switch (type) {
 
 const neptunMarkerHitRadius = 18.0;
 
-/// Keep grouped markers at a source position. The touch area surrounds the
-/// visible 29-pixel badge and sets the spacing between separate icons.
+String neptunGroupType(List<String> types) =>
+    types.every((type) => type == types.first) ? types.first : 'mixed';
+
+/// Group intersecting touch targets without shrinking individual symbols.
 List<List<int>> neptunMarkerGroups(List<Point> positions, double pixelRatio) {
   final groups = <List<int>>[];
   final spacing = 2 * neptunMarkerHitRadius * pixelRatio;
@@ -109,68 +111,57 @@ class _MarkerPainter extends CustomPainter {
     canvas.save();
     canvas.scale(size.width / 40, size.height / 40);
 
-    final accent = count == null
-        ? neptunMarkerAccent(type)
-        : const Color(0xfff4ad53);
-    final paint = Paint()..color = accent;
-    final badge = RRect.fromLTRBR(
-      5.5,
-      5.5,
-      34.5,
-      34.5,
-      const Radius.circular(9),
-    );
-    canvas.drawRRect(
-      badge.shift(const Offset(0, 1)),
-      paint
-        ..color = const Color(0xa0152029)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.8),
-    );
-    canvas.drawRRect(
-      badge,
-      paint
-        ..maskFilter = null
-        ..color = Color.alphaBlend(
-          accent.withValues(alpha: 0.16),
-          const Color(0xff16212c),
-        ),
-    );
-    canvas.drawRRect(
-      badge,
-      paint
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.15
-        ..color = accent,
-    );
-
-    final glyph = Paint()..color = const Color(0xfffbfcff);
-    final stroke = Paint()
-      ..color = glyph.color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.85
-      ..strokeJoin = StrokeJoin.round
-      ..strokeCap = StrokeCap.round;
-    final detail = Paint()..color = accent;
-    const center = Offset(20, 20);
+    const ink = Color(0xff101c29);
+    final accent = neptunMarkerAccent(type);
+    canvas.save();
+    canvas.translate(20, 20);
+    canvas.scale(1.25);
+    canvas.translate(-20, -20);
+    _symbol(canvas, ink, ink, true);
+    _symbol(canvas, const Color(0xfffbfcff), accent, false);
+    canvas.restore();
 
     if (count case final value?) {
+      const corner = Offset(30, 10);
+      final fill = Paint()..color = ink;
+      canvas.drawCircle(corner, 9, fill);
+      canvas.drawCircle(corner, 7.6, fill..color = accent);
       final label = TextPainter(
         text: TextSpan(
           text: '$value',
-          style: TextStyle(
-            fontSize: value < 100 ? 16 : 11,
-            fontWeight: FontWeight.w700,
-            color: glyph.color,
+          style: const TextStyle(
+            height: 1,
+            fontSize: 11,
+            fontWeight: FontWeight.w800,
+            color: ink,
           ),
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      label.paint(canvas, center - Offset(label.width / 2, label.height / 2));
-      label.dispose();
+      canvas.save();
+      canvas.translate(corner.dx, corner.dy);
+      if (label.width > 13) canvas.scale(13 / label.width);
+      label.paint(canvas, Offset(-label.width / 2, -label.height / 2));
       canvas.restore();
-      return;
+      label.dispose();
     }
+    canvas.restore();
+  }
 
+  void _symbol(Canvas canvas, Color color, Color accent, bool outline) {
+    const center = Offset(20, 20);
+    final glyph = Paint()
+      ..color = color
+      ..strokeJoin = StrokeJoin.round
+      ..strokeWidth = 2.4
+      ..style = outline ? PaintingStyle.stroke : PaintingStyle.fill;
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = outline ? 4.1 : 1.85
+      ..strokeJoin = StrokeJoin.round
+      ..strokeCap = StrokeCap.round;
+    final detail = Paint()..color = accent;
     if (type == 'history-direction') {
       canvas.drawPath(
         Path()
@@ -181,17 +172,25 @@ class _MarkerPainter extends CustomPainter {
           ..close(),
         glyph,
       );
-      canvas.restore();
       return;
     }
     if (type == 'history-point') {
       canvas.drawCircle(center, 5, glyph);
-      canvas.restore();
       return;
     }
 
     // Upright pictograms describe categories at a glance on both basemaps.
     switch (type) {
+      case 'mixed':
+        for (final offset in const [Offset(0, -5), Offset.zero, Offset(0, 5)]) {
+          canvas.drawPath(
+            Path()
+              ..moveTo(10, 20 + offset.dy)
+              ..lineTo(20, 25 + offset.dy)
+              ..lineTo(30, 20 + offset.dy),
+            stroke,
+          );
+        }
       case 'uav':
         canvas.drawPath(
           Path()
@@ -334,7 +333,6 @@ class _MarkerPainter extends CustomPainter {
         canvas.drawLine(const Offset(20, 15.4), const Offset(20, 20.7), stroke);
         canvas.drawCircle(const Offset(20, 24), 1.1, glyph);
     }
-    canvas.restore();
   }
 
   @override
