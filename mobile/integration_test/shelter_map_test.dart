@@ -523,14 +523,16 @@ void main() {
         home: Scaffold(
           appBar: AppBar(title: const Text('NEPTUN')),
           body: SafeArea(
-            child: SingleChildScrollView(
-              child: ValueListenableBuilder(
-                valueListenable: reduceMotion,
-                builder: (context, disabled, _) => MediaQuery(
-                  data: MediaQuery.of(
-                    context,
-                  ).copyWith(disableAnimations: disabled),
-                  child: NeptunMap(key: neptunKey, data: neptunData),
+            child: ValueListenableBuilder(
+              valueListenable: reduceMotion,
+              builder: (context, disabled, _) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(disableAnimations: disabled),
+                child: NeptunMap(
+                  key: neptunKey,
+                  data: neptunData,
+                  entries: const [Text("Test listy")],
                 ),
               ),
             ),
@@ -562,13 +564,15 @@ void main() {
     await neptunState.refreshSymbols();
     expect(
       neptunController.symbols.single.options.iconImage,
-      'neptun-cluster-8',
+      'neptun-group-mixed-8',
     );
     await tester.pump();
-    expect(
-      find.text('Stuknij licznik na mapie, aby zobaczyć wpisy w grupie.'),
-      findsOneWidget,
-    );
+    expect(find.text('Wpisy na mapie'), findsOneWidget);
+    await tester.tap(find.text('Wpisy na mapie'));
+    await tester.pumpAndSettle();
+    expect(find.text('Test listy'), findsOneWidget);
+    await tester.tap(find.byTooltip('Zamknij'));
+    await tester.pumpAndSettle();
     await neptunController.moveCamera(
       CameraUpdate.newLatLngZoom(const LatLng(49, 31), 6),
     );
@@ -600,7 +604,7 @@ void main() {
           .map((symbol) => symbol.options.iconImage)
           .toSet(),
       {
-        'neptun-cluster-3',
+        'neptun-group-mixed-3',
         for (final type in titles.keys.skip(3)) neptunMapIconId(type),
       },
     );
@@ -709,7 +713,9 @@ void main() {
         LatLng(coordinate[1], coordinate[0]),
     ]) {
       final screen = await neptunController.toScreenLocation(location);
-      final x = (origin.dx * dpr + screen.x).round();
+      // The mixed badge has its white glyph 10 logical pixels left of center.
+      final shift = location == const LatLng(49, 31) ? 10 * dpr : 0;
+      final x = (origin.dx * dpr + screen.x - shift).round();
       final y = (origin.dy * dpr + screen.y + top).round();
       final radius = (10 * dpr).round();
       var whitePixels = 0;
@@ -782,6 +788,8 @@ void main() {
       contains('neptun-country-colors'),
     );
 
+    await tester.tap(find.byTooltip('Warstwy i narzędzia'));
+    await tester.pumpAndSettle();
     for (final layer in NeptunAviationLayer.values) {
       if (layer == NeptunAviationLayer.board) continue;
       Future<List<dynamic>> hits() => neptunController.queryRenderedFeatures(
