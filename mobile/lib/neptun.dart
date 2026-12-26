@@ -20,6 +20,25 @@ import 'ukraine.dart';
 
 export 'neptun_markers.dart' show neptunIconPng, neptunMapIconId;
 
+const neptunBasemapStyle = String.fromEnvironment(
+  'MAP_STYLE_URL',
+  defaultValue: 'https://tiles.openfreemap.org/styles/liberty',
+);
+
+// Keep the provider's label styling and draw translucent warning fills below
+// the existing geographic labels. Unknown custom styles keep their own order.
+String? neptunBasemapLabelAnchor(Iterable<String> layerIds) {
+  for (final id in layerIds) {
+    if (id.startsWith('place_') ||
+        id.startsWith('road_name') ||
+        id.startsWith('highway_name') ||
+        id == 'water_name') {
+      return id;
+    }
+  }
+  return null;
+}
+
 class NeptunData {
   final Map<String, dynamic> data;
   NeptunData._(this.data);
@@ -622,6 +641,46 @@ class _NeptunScreenState extends State<NeptunScreen> {
         online &&
         snapshot != null &&
         snapshot!.isFreshLive(DateTime.now().toUtc());
+    final entries = <Widget>[
+      const SizedBox(height: 8),
+      TextButton.icon(
+        onPressed: () => widget.openSource('https://neptun.in.ua/'),
+        icon: const Icon(Icons.open_in_new),
+        label: const Text('Dane live: NEPTUN • neptun.in.ua'),
+      ),
+      const Text(
+        'NEPTUN jest agregatorem informacyjnym, nie oficjalnym systemem alarmowym. Pozycje w tej aplikacji są celowo zgrubne; nie pokazujemy kursu, prędkości ani predykcji ruchu.',
+      ),
+      const SizedBox(height: 12),
+      Text(
+        isLive ? 'Bieżące zagrożenia' : 'Ostatnio pobrane zagrożenia',
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      if (threats.isEmpty)
+        const Card(
+          child: Padding(
+            padding: EdgeInsets.all(16),
+            child: Text(
+              'Brak bieżących wpisów w ostatniej pobranej kopii NEPTUN. Nie oznacza to braku zagrożenia — kieruj się oficjalnymi alarmami.',
+            ),
+          ),
+        ),
+      ...threats.map((threat) => liveCard(threat, current: isLive)),
+      const SizedBox(height: 16),
+      Text(
+        'Historia zweryfikowana',
+        style: Theme.of(context).textTheme.titleMedium,
+      ),
+      const Text(
+        'Zakończone ślady są publikowane osobno, po opóźnieniu bezpieczeństwa.',
+      ),
+      if (tracks.isEmpty)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 12),
+          child: Text('Brak opublikowanych śladów historycznych.'),
+        ),
+      ...tracks.map(trackCard),
+    ];
     return Scaffold(
       appBar: AppBar(
         title: const Text('NEPTUN'),
@@ -635,114 +694,97 @@ class _NeptunScreenState extends State<NeptunScreen> {
           ),
         ],
       ),
-      body: RefreshIndicator(
-        onRefresh: refreshDisplay,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            Card(
-              child: ListTile(
-                leading: Icon(
-                  isLive ? Icons.wifi_tethering : Icons.schedule_outlined,
-                ),
-                title: Text(
-                  isLive
-                      ? 'LIVE • ${threats.length} aktywnych wpisów'
-                      : snapshot == null
-                      ? 'BRAK DANYCH BIEŻĄCYCH'
-                      : 'Ostatni zapis',
-                ),
-                subtitle: Text(
-                  snapshot == null
-                      ? 'Nie pobrano jeszcze poprawnej kopii NEPTUN.'
-                      : 'Ostatnia udana synchronizacja: ${when(snapshot?.live['lastSuccessfulSyncAt'])}',
-                ),
-              ),
-            ),
-            if (loading) const LinearProgressIndicator(),
-            if (error != null) Text(error!),
-            if (widget.showMap) ...[
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
+      body: !widget.showMap
+          ? RefreshIndicator(
+              onRefresh: refreshDisplay,
+              child: ListView(
+                padding: const EdgeInsets.all(16),
                 children: [
-                  FilterChip(
-                    label: const Text('Oficjalne ostrzeżenia'),
-                    selected: showWarnings,
-                    onSelected: (value) => setState(() => showWarnings = value),
+                  Card(
+                    child: ListTile(
+                      leading: Icon(
+                        isLive ? Icons.wifi_tethering : Icons.schedule_outlined,
+                      ),
+                      title: Text(
+                        isLive
+                            ? 'LIVE • ${threats.length} aktywnych wpisów'
+                            : snapshot == null
+                            ? 'BRAK DANYCH BIEŻĄCYCH'
+                            : 'Ostatni zapis',
+                      ),
+                      subtitle: Text(
+                        snapshot == null
+                            ? 'Nie pobrano jeszcze poprawnej kopii NEPTUN.'
+                            : 'Ostatnia udana synchronizacja: ${when(snapshot?.live['lastSuccessfulSyncAt'])}',
+                      ),
+                    ),
                   ),
-                  ActionChip(
-                    label: const Text('Strefy PAŻP ↗'),
-                    onPressed: () =>
-                        widget.openSource('https://airspace.pansa.pl/map'),
+                  if (loading) const LinearProgressIndicator(),
+                  if (error != null) Text(error!),
+                  ...entries,
+                ],
+              ),
+            )
+          : SafeArea(
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                    child: Row(
+                      children: [
+                        Icon(
+                          isLive
+                              ? Icons.wifi_tethering
+                              : Icons.schedule_outlined,
+                          size: 16,
+                          color: isLive
+                              ? const Color(0xff54cfba)
+                              : const Color(0xffffb95b),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            snapshot == null
+                                ? (loading
+                                      ? 'Pobieranie danych…'
+                                      : 'Brak danych bieżących')
+                                : '${isLive ? "LIVE" : "Ostatni zapis"} · ${when(snapshot?.live["lastSuccessfulSyncAt"])}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                  ActionChip(
-                    label: const Text('Loty we Flightradar24 ↗'),
-                    onPressed: () => widget.openSource(
-                      'https://www.flightradar24.com/50.4,25.2/6',
+                  if (loading) const LinearProgressIndicator(),
+                  if (error != null)
+                    Text(error!, maxLines: 2, overflow: TextOverflow.ellipsis),
+                  Expanded(
+                    child: NeptunMap(
+                      data: snapshot,
+                      animateLive: false,
+                      client: widget.repository.client,
+                      poland: poland,
+                      ukraine: ukraine,
+                      polandOnline: polandOnline,
+                      ukraineOnline: ukraineOnline,
+                      showWarnings: showWarnings,
+                      openSource: widget.openSource,
+                      onWarningsChanged: (v) =>
+                          setState(() => showWarnings = v),
+                      entries: entries,
                     ),
                   ),
                 ],
               ),
-              NeptunMap(
-                data: snapshot,
-                animateLive: false,
-                client: widget.repository.client,
-                poland: poland,
-                ukraine: ukraine,
-                polandOnline: polandOnline,
-                ukraineOnline: ukraineOnline,
-                showWarnings: showWarnings,
-                openSource: widget.openSource,
-              ),
-            ],
-            const SizedBox(height: 8),
-            TextButton.icon(
-              onPressed: () => widget.openSource('https://neptun.in.ua/'),
-              icon: const Icon(Icons.open_in_new),
-              label: const Text('Dane live: NEPTUN • neptun.in.ua'),
             ),
-            const Text(
-              'NEPTUN jest agregatorem informacyjnym, nie oficjalnym systemem alarmowym. Pozycje w tej aplikacji są celowo zgrubne; nie pokazujemy kursu, prędkości ani predykcji ruchu.',
-            ),
-            const SizedBox(height: 12),
-            Text(
-              isLive ? 'Bieżące zagrożenia' : 'Ostatnio pobrane zagrożenia',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            if (threats.isEmpty)
-              const Card(
-                child: Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text(
-                    'Brak bieżących wpisów w ostatniej pobranej kopii NEPTUN. Nie oznacza to braku zagrożenia — kieruj się oficjalnymi alarmami.',
-                  ),
-                ),
-              ),
-            ...threats.map((threat) => liveCard(threat, current: isLive)),
-            const SizedBox(height: 16),
-            Text(
-              'Historia zweryfikowana',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const Text(
-              'Zakończone ślady są publikowane osobno, po opóźnieniu bezpieczeństwa.',
-            ),
-            if (tracks.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 12),
-                child: Text('Brak opublikowanych śladów historycznych.'),
-              ),
-            ...tracks.map(trackCard),
-          ],
-        ),
-      ),
     );
   }
 }
 
 class NeptunMap extends StatefulWidget {
   final NeptunData? data;
+  final ValueChanged<bool>? onWarningsChanged;
+  final List<Widget>? entries;
   final PolishWarningMapData? poland;
   final UkraineData? ukraine;
   final bool polandOnline, ukraineOnline, showWarnings;
@@ -753,6 +795,8 @@ class NeptunMap extends StatefulWidget {
   const NeptunMap({
     super.key,
     required this.data,
+    this.entries,
+    this.onWarningsChanged,
     this.animateLive = true,
     this.client,
     this.poland,
@@ -771,6 +815,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   MapLibreMapController? controller;
   String? error;
   bool ready = false;
+  String? _basemapLabelAnchor;
   bool get cameraMoving => controller?.isCameraMoving ?? false;
   bool syncInProgress = false;
   bool syncPending = false;
@@ -1707,9 +1752,9 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         'neptun-official-areas',
         const FillLayerProperties(
           fillColor: ['get', 'color'],
-          fillOpacity: 0.48,
+          fillOpacity: 0.20,
         ),
-        belowLayerId: 'neptun-history-lines',
+        belowLayerId: _basemapLabelAnchor ?? 'neptun-history-lines',
       );
       await c.addLineLayer(
         'neptun-official',
@@ -1962,6 +2007,16 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     if (_hasGroupedMarkers) setState(() => _hasGroupedMarkers = false);
     _hasPulseMarkers = false;
     lastSymbolSignature = null;
+    _basemapLabelAnchor = null;
+    try {
+      final layers = await c.getLayerIds();
+      _basemapLabelAnchor = neptunBasemapLabelAnchor(
+        layers.whereType<String>(),
+      );
+    } catch (_) {
+      // Keep warning fills translucent if a custom style has no known labels.
+    }
+    if (!mounted || controller != c) return;
     try {
       final aviation = await NeptunAviationData.load();
       if (!mounted || controller != c) return;
@@ -2047,7 +2102,12 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         'neptun-live-hit-points',
         const CircleLayerProperties(
           circleColor: '#000000',
-          circleRadius: neptunMarkerHitRadius,
+          circleRadius: [
+            'case',
+            ['has', 'clusterMembers'],
+            26.0,
+            neptunMarkerHitRadius,
+          ],
           circleOpacity: 0.001,
         ),
       );
@@ -2068,10 +2128,131 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     }
   }
 
+  int? _panel;
+  void _select(int? panel) => setState(() => _panel = panel);
+
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
+  Widget build(BuildContext context) {
+    final map = Stack(
+      fit: StackFit.expand,
+      children: [
+        MapLibreMap(
+          compassEnabled: false,
+          gestureRecognizers: mapGestureRecognizers(),
+          styleString: neptunBasemapStyle,
+          initialCameraPosition: const CameraPosition(
+            target: LatLng(50.4, 25.2),
+            zoom: 5,
+          ),
+          onMapCreated: (c) {
+            if (!mounted) return;
+            controller?.removeListener(_updatePulse);
+            controller = c..addListener(_updatePulse);
+          },
+          onStyleLoadedCallback: styled,
+          onCameraIdle: cameraIdle,
+          onMapIdle: () {
+            if (lastSymbolSignature == null && _liveMarkers.isNotEmpty) {
+              unawaited(refreshSymbols());
+            }
+          },
+          onMapClick: (point, coordinates) =>
+              unawaited(handleMapTap(point, coordinates)),
+          featureTapsTriggersMapClick: true,
+        ),
+        Positioned(
+          top: widget.entries == null ? 10 : 68,
+          right: 10,
+          child: MapNorthButton(controller: () => controller),
+        ),
+      ],
+    );
+    final legend = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text('Pozycje zagrożeń są przybliżone'),
+        const SizedBox(height: 8),
+        for (final type in neptunMarkerTypes)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            dense: true,
+            leading: NeptunMarkerGlyph(type: type, size: 36),
+            title: Text(neptunTypeLabel(type)),
+          ),
+        const Divider(),
+        const ListTile(
+          contentPadding: EdgeInsets.zero,
+          dense: true,
+          leading: NeptunMarkerGlyph(type: 'mixed', size: 36),
+          title: Text('Grupa różnych wpisów'),
+        ),
+        const Text('Liczba obok ikony oznacza liczbę wpisów w grupie.'),
+        const SizedBox(height: 8),
+        const Text('Fioletowa linia oznacza ślad historyczny.'),
+      ],
+    );
+    final aviationInfo = <Widget>[
+      const SizedBox(height: 8),
+      const Text(
+        'Większe turkusowe koło oznacza więcej lotów w danym miesiącu.',
+      ),
+      const SizedBox(height: 4),
+      const Text(
+        'Obrysy CTR pokazują zasięg orientacyjny z podanego wydania. Dane OpenAIP / AirspaceConverter, CC BY-NC-SA 4.0.',
+      ),
+      if (widget.openSource != null)
+        Wrap(
+          children: [
+            TextButton(
+              onPressed: () =>
+                  widget.openSource!('https://ourairports.com/data/'),
+              child: const Text('OurAirports'),
+            ),
+            TextButton(
+              onPressed: () => widget.openSource!(
+                'https://alus.it/AirspaceConverter/countries/pl.php',
+              ),
+              child: const Text('OpenAIP / AirspaceConverter'),
+            ),
+            TextButton(
+              onPressed: () => widget.openSource!(
+                'https://creativecommons.org/licenses/by-nc-sa/4.0/',
+              ),
+              child: const Text('Licencja danych CTR'),
+            ),
+            TextButton(
+              onPressed: () => widget.openSource!(
+                'https://ec.europa.eu/eurostat/databrowser/view/avia_tf_airpm/default/table',
+              ),
+              child: const Text('Eurostat / EUROCONTROL'),
+            ),
+          ],
+        ),
+    ];
+    final tools = <Widget>[
+      if (widget.entries != null)
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            FilterChip(
+              label: const Text('Oficjalne ostrzeżenia'),
+              selected: widget.showWarnings,
+              onSelected: widget.onWarningsChanged,
+            ),
+            ActionChip(
+              label: const Text('Strefy PAŻP ↗'),
+              onPressed: () =>
+                  widget.openSource?.call('https://airspace.pansa.pl/map'),
+            ),
+            ActionChip(
+              label: const Text('Loty we Flightradar24 ↗'),
+              onPressed: () => widget.openSource?.call(
+                'https://www.flightradar24.com/50.4,25.2/6',
+              ),
+            ),
+          ],
+        ),
       Wrap(
         spacing: 6,
         runSpacing: 2,
@@ -2089,49 +2270,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         ],
       ),
       const SizedBox(height: 6),
-      SizedBox(
-        height: 380,
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
-          child: Stack(
-            fit: StackFit.expand,
-            children: [
-              MapLibreMap(
-                compassEnabled: false,
-                gestureRecognizers: mapGestureRecognizers(),
-                styleString: const String.fromEnvironment(
-                  'MAP_STYLE_URL',
-                  defaultValue: 'https://tiles.openfreemap.org/styles/fiord',
-                ),
-                initialCameraPosition: const CameraPosition(
-                  target: LatLng(50.4, 25.2),
-                  zoom: 5,
-                ),
-                onMapCreated: (c) {
-                  if (!mounted) return;
-                  controller?.removeListener(_updatePulse);
-                  controller = c..addListener(_updatePulse);
-                },
-                onStyleLoadedCallback: styled,
-                onCameraIdle: cameraIdle,
-                onMapIdle: () {
-                  if (lastSymbolSignature == null && _liveMarkers.isNotEmpty) {
-                    unawaited(refreshSymbols());
-                  }
-                },
-                onMapClick: (point, coordinates) =>
-                    unawaited(handleMapTap(point, coordinates)),
-                featureTapsTriggersMapClick: true,
-              ),
-              Positioned(
-                top: 10,
-                right: 10,
-                child: MapNorthButton(controller: () => controller),
-              ),
-            ],
-          ),
-        ),
-      ),
       if (_hasGroupedMarkers)
         Padding(
           padding: const EdgeInsets.only(top: 6),
@@ -2200,70 +2338,180 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
                   icon: const Icon(Icons.open_in_new),
                 ),
         ),
-      ExpansionTile(
-        title: const Text('Legenda mapy'),
-        subtitle: const Text('Pozycje zagrożeń są przybliżone'),
-        tilePadding: const EdgeInsets.symmetric(horizontal: 4),
-        childrenPadding: const EdgeInsets.fromLTRB(4, 0, 4, 12),
-        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+      ...aviationInfo,
+      if (widget.entries == null)
+        ExpansionTile(
+          title: const Text('Legenda NEPTUN'),
+          children: [legend],
+        ),
+      if (error != null) Text(error!),
+    ];
+    if (widget.entries == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            spacing: 14,
-            runSpacing: 4,
-            children: [
-              for (final type in neptunMarkerTypes)
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    NeptunMarkerGlyph(type: type, size: 32),
-                    Text(neptunTypeLabel(type)),
-                  ],
-                ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          const Text(
-            'Puls oznacza bieżący wpis. Fioletowa linia oznacza ślad historyczny.',
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Kolor tła oznacza państwo. Większe turkusowe koło oznacza więcej lotów w danym miesiącu.',
-          ),
-          const SizedBox(height: 4),
-          const Text(
-            'Obrysy CTR pokazują zasięg orientacyjny z podanego wydania. Dane OpenAIP / AirspaceConverter, CC BY-NC-SA 4.0.',
-          ),
-          if (widget.openSource != null)
-            Wrap(
+          SizedBox(height: 380, child: map),
+          ...tools,
+        ],
+      );
+    }
+    final warningsProblem =
+        widget.showWarnings &&
+        (warningSyncFailed ||
+            warningError != null ||
+            !widget.polandOnline ||
+            !widget.ukraineOnline);
+    final rows = widget.data?.liveThreats;
+    return PopScope(
+      canPop: _panel == null,
+      onPopInvokedWithResult: (popped, result) {
+        if (!popped && _panel != null) _select(null);
+      },
+      child: Column(
+        children: [
+          Expanded(
+            child: Stack(
+              fit: StackFit.expand,
               children: [
-                TextButton(
-                  onPressed: () =>
-                      widget.openSource!('https://ourairports.com/data/'),
-                  child: const Text('OurAirports'),
-                ),
-                TextButton(
-                  onPressed: () => widget.openSource!(
-                    'https://alus.it/AirspaceConverter/countries/pl.php',
+                map,
+                Positioned(
+                  top: 10,
+                  right: 10,
+                  child: IconButton.filledTonal(
+                    tooltip: 'Warstwy i narzędzia',
+                    icon: const Icon(Icons.layers_outlined),
+                    onPressed: () => _select(0),
                   ),
-                  child: const Text('OpenAIP / AirspaceConverter'),
                 ),
-                TextButton(
-                  onPressed: () => widget.openSource!(
-                    'https://creativecommons.org/licenses/by-nc-sa/4.0/',
+                Positioned(
+                  left: 10,
+                  bottom: 32,
+                  child: FilledButton.tonalIcon(
+                    onPressed: () => _select(2),
+                    icon: const Icon(Icons.list_alt, size: 18),
+                    label: const Text('Legenda'),
                   ),
-                  child: const Text('Licencja danych CTR'),
                 ),
-                TextButton(
-                  onPressed: () => widget.openSource!(
-                    'https://ec.europa.eu/eurostat/databrowser/view/avia_tf_airpm/default/table',
+                if (error != null || warningsProblem || !widget.showWarnings)
+                  Positioned(
+                    top: 10,
+                    left: 10,
+                    right: 74,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Material(
+                        color: const Color(0xff172732),
+                        borderRadius: BorderRadius.circular(12),
+                        child: InkWell(
+                          onTap: () => _select(0),
+                          child: Padding(
+                            padding: const EdgeInsets.all(9),
+                            child: Text(
+                              error ??
+                                  (!widget.showWarnings
+                                      ? 'Ostrzeżenia wyłączone'
+                                      : 'Sprawdź aktualność ostrzeżeń'),
+                              style: const TextStyle(
+                                color: Color(0xffffc775),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                  child: const Text('Eurostat / EUROCONTROL'),
-                ),
+                if (_panel != null) ...[
+                  ModalBarrier(
+                    dismissible: true,
+                    onDismiss: () => _select(null),
+                    color: Colors.black26,
+                    semanticsLabel: 'Zamknij panel',
+                  ),
+                  Align(
+                    alignment: Alignment.bottomCenter,
+                    child: FractionallySizedBox(
+                      heightFactor: .82,
+                      child: Material(
+                        color: const Color(0xff132432),
+                        borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(20),
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: Column(
+                          children: [
+                            GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onVerticalDragEnd: (d) {
+                                if ((d.primaryVelocity ?? 0) > 100) {
+                                  _select(null);
+                                }
+                              },
+                              child: ListTile(
+                                title: Text(
+                                  [
+                                    'Warstwy i narzędzia',
+                                    'Wpisy i historia',
+                                    'Legenda NEPTUN',
+                                  ][_panel!],
+                                ),
+                                trailing: IconButton(
+                                  tooltip: 'Zamknij',
+                                  icon: const Icon(Icons.close),
+                                  onPressed: () => _select(null),
+                                ),
+                              ),
+                            ),
+                            Expanded(
+                              child: ListView(
+                                key: ValueKey(_panel),
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  0,
+                                  16,
+                                  24,
+                                ),
+                                children: switch (_panel) {
+                                  1 => widget.entries!,
+                                  2 => [legend],
+                                  _ => tools,
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
+          ),
+          GestureDetector(
+            onVerticalDragEnd: (d) {
+              if ((d.primaryVelocity ?? 0) < -100) _select(1);
+            },
+            child: ListTile(
+              title: const Text('Wpisy na mapie'),
+              subtitle: const Text(
+                'Pozycje przybliżone · źródło nieoficjalne',
+                style: TextStyle(fontSize: 12),
+              ),
+              trailing: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    rows == null ? '—' : '${rows.length}',
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                  Icon(_panel == 1 ? Icons.expand_more : Icons.expand_less),
+                ],
+              ),
+              onTap: () => _select(_panel == 1 ? null : 1),
+            ),
+          ),
         ],
       ),
-      if (error != null) Text(error!),
-    ],
-  );
+    );
+  }
 }
