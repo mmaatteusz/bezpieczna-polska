@@ -167,6 +167,28 @@ http.Response jsonResponse(Object value, int status) => http.Response.bytes(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('NEPTUN keeps geographic labels readable above warning fills', () {
+    expect(
+      neptunBasemapLabelAnchor([
+        'background',
+        'water',
+        'road_name',
+        'place_city',
+      ]),
+      'road_name',
+    );
+    expect(neptunBasemapLabelAnchor(['background', 'water']), isNull);
+    final source = File('lib/neptun.dart').readAsStringSync();
+    expect(source, contains('styles/liberty'));
+    expect(source, contains('styleString: neptunBasemapStyle'));
+    expect(source, isNot(contains("id == 'place_state'")));
+    expect(source, isNot(contains("['get', 'name:pl']")));
+    expect(source, contains('fillOpacity: 0.20'));
+    expect(
+      source,
+      contains("belowLayerId: _basemapLabelAnchor ?? 'neptun-history-lines'"),
+    );
+  });
   test('NEPTUN symbols retain readable pixels at phone densities', () async {
     for (final type in [
       'uav',

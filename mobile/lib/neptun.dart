@@ -20,6 +20,25 @@ import 'ukraine.dart';
 
 export 'neptun_markers.dart' show neptunIconPng, neptunMapIconId;
 
+const neptunBasemapStyle = String.fromEnvironment(
+  'MAP_STYLE_URL',
+  defaultValue: 'https://tiles.openfreemap.org/styles/liberty',
+);
+
+// Keep the provider's label styling and draw translucent warning fills below
+// the existing geographic labels. Unknown custom styles keep their own order.
+String? neptunBasemapLabelAnchor(Iterable<String> layerIds) {
+  for (final id in layerIds) {
+    if (id.startsWith('place_') ||
+        id.startsWith('road_name') ||
+        id.startsWith('highway_name') ||
+        id == 'water_name') {
+      return id;
+    }
+  }
+  return null;
+}
+
 class NeptunData {
   final Map<String, dynamic> data;
   NeptunData._(this.data);
@@ -796,6 +815,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
   MapLibreMapController? controller;
   String? error;
   bool ready = false;
+  String? _basemapLabelAnchor;
   bool get cameraMoving => controller?.isCameraMoving ?? false;
   bool syncInProgress = false;
   bool syncPending = false;
@@ -1732,9 +1752,9 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         'neptun-official-areas',
         const FillLayerProperties(
           fillColor: ['get', 'color'],
-          fillOpacity: 0.48,
+          fillOpacity: 0.20,
         ),
-        belowLayerId: 'neptun-history-lines',
+        belowLayerId: _basemapLabelAnchor ?? 'neptun-history-lines',
       );
       await c.addLineLayer(
         'neptun-official',
@@ -1987,30 +2007,12 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     if (_hasGroupedMarkers) setState(() => _hasGroupedMarkers = false);
     _hasPulseMarkers = false;
     lastSymbolSignature = null;
+    _basemapLabelAnchor = null;
     try {
       final layers = await c.getLayerIds();
-      for (final id in layers.whereType<String>()) {
-        if (!mounted || controller != c) return;
-        if (id == 'place_state' || id == 'place_continent') {
-          await c.setLayerVisibility(id, false);
-        } else if (id.startsWith('place_') || id == 'water_name') {
-          await c.setLayerProperties(
-            id,
-            const SymbolLayerProperties(
-              textField: [
-                'coalesce',
-                ['get', 'name:pl'],
-                ['get', 'name:latin'],
-                ['get', 'name'],
-                '',
-              ],
-              textOpacity: 0.78,
-            ),
-          );
-        }
-      }
+      _basemapLabelAnchor = neptunBasemapLabelAnchor(layers.whereType<String>());
     } catch (_) {
-      // Custom styles may use other label properties.
+      // Keep warning fills translucent if a custom style has no known labels.
     }
     if (!mounted || controller != c) return;
     try {
@@ -2135,10 +2137,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         MapLibreMap(
           compassEnabled: false,
           gestureRecognizers: mapGestureRecognizers(),
-          styleString: const String.fromEnvironment(
-            'MAP_STYLE_URL',
-            defaultValue: 'https://tiles.openfreemap.org/styles/fiord',
-          ),
+          styleString: neptunBasemapStyle,
           initialCameraPosition: const CameraPosition(
             target: LatLng(50.4, 25.2),
             zoom: 5,
