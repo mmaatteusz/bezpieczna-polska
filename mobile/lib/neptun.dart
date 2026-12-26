@@ -21,8 +21,11 @@ import 'ukraine.dart';
 export 'neptun_markers.dart' show neptunIconPng, neptunMapIconId;
 
 const neptunBasemapStyle = String.fromEnvironment(
-  'MAP_STYLE_URL',
-  defaultValue: 'https://tiles.openfreemap.org/styles/liberty',
+  'NEPTUN_MAP_STYLE_URL',
+  defaultValue: String.fromEnvironment(
+    'MAP_STYLE_URL',
+    defaultValue: 'https://tiles.openfreemap.org/styles/dark',
+  ),
 );
 
 // Keep the provider's label styling and draw translucent warning fills below
@@ -1752,15 +1755,19 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         'neptun-official-areas',
         const FillLayerProperties(
           fillColor: ['get', 'color'],
-          fillOpacity: 0.20,
+          fillOpacity: 0.32,
         ),
         belowLayerId: _basemapLabelAnchor ?? 'neptun-history-lines',
       );
       await c.addLineLayer(
         'neptun-official',
         'neptun-official-outlines',
-        const LineLayerProperties(lineColor: ['get', 'color'], lineWidth: 1.5),
-        belowLayerId: 'neptun-history-lines',
+        const LineLayerProperties(
+          lineColor: ['get', 'color'],
+          lineWidth: 1.8,
+          lineOpacity: 0.9,
+        ),
+        belowLayerId: _basemapLabelAnchor ?? 'neptun-history-lines',
         enableInteraction: false,
       );
       warningLayersReady = true;
@@ -1798,9 +1805,9 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         'neptun-polish-borders',
         'neptun-province-borders',
         const LineLayerProperties(
-          lineColor: '#526a87',
-          lineWidth: 0.8,
-          lineOpacity: 0.48,
+          lineColor: '#91a5bd',
+          lineWidth: 1.0,
+          lineOpacity: 0.6,
         ),
         filter: [
           '==',
@@ -1814,9 +1821,9 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         'neptun-polish-borders',
         'neptun-country-border',
         const LineLayerProperties(
-          lineColor: '#283e63',
-          lineWidth: 2.2,
-          lineOpacity: 0.85,
+          lineColor: '#b5c5d5',
+          lineWidth: 2.0,
+          lineOpacity: 0.9,
         ),
         filter: [
           '==',
@@ -1987,7 +1994,9 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         color: Color(int.parse(hex.substring(1), radix: 16) | 0xff000000),
       ),
       const SizedBox(width: 4),
-      Text(label, style: Theme.of(context).textTheme.labelSmall),
+      Flexible(
+        child: Text(label, style: Theme.of(context).textTheme.labelSmall),
+      ),
     ],
   );
 
@@ -2161,15 +2170,34 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
           featureTapsTriggersMapClick: true,
         ),
         Positioned(
-          top: widget.entries == null ? 10 : 68,
+          top: 10,
           right: 10,
           child: MapNorthButton(controller: () => controller),
         ),
       ],
     );
+    final warningLegend = Wrap(
+      spacing: 12,
+      runSpacing: 8,
+      children: [
+        for (final entry in neptunWarningColors.entries)
+          warningKey(entry.value, 'Polska · poziom ${entry.key}'),
+        warningKey(neptunUkraineWarningColor, 'Ukraina · alarm'),
+        warningKey(neptunStaleWarningColor, 'Aktualność niepotwierdzona'),
+      ],
+    );
     final legend = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        Text(
+          'Oficjalne ostrzeżenia',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 8),
+        warningLegend,
+        const SizedBox(height: 8),
+        const Text('Brak koloru nie oznacza braku zagrożenia.'),
+        const Divider(),
         const Text('Pozycje zagrożeń są przybliżone'),
         const SizedBox(height: 8),
         for (final type in neptunMarkerTypes)
@@ -2291,17 +2319,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         ),
       ),
       const SizedBox(height: 6),
-      if (widget.showWarnings)
-        Wrap(
-          spacing: 12,
-          runSpacing: 4,
-          children: [
-            for (final entry in neptunWarningColors.entries)
-              warningKey(entry.value, 'Polska · poziom ${entry.key}'),
-            warningKey(neptunUkraineWarningColor, 'Ukraina · alarm'),
-            warningKey(neptunStaleWarningColor, 'Aktualność niepotwierdzona'),
-          ],
-        ),
       if (widget.showWarnings) ...[
         Text('Polska • ${_officialWarningStatus(ukrainian: false)}'),
         Text('Ukraina • ${_officialWarningStatus(ukrainian: true)}'),
@@ -2355,12 +2372,6 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         ],
       );
     }
-    final warningsProblem =
-        widget.showWarnings &&
-        (warningSyncFailed ||
-            warningError != null ||
-            !widget.polandOnline ||
-            !widget.ukraineOnline);
     final rows = widget.data?.liveThreats;
     return PopScope(
       canPop: _panel == null,
@@ -2375,7 +2386,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
               children: [
                 map,
                 Positioned(
-                  top: 10,
+                  bottom: 32,
                   right: 10,
                   child: IconButton.filledTonal(
                     tooltip: 'Warstwy i narzędzia',
@@ -2392,35 +2403,71 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
                     label: const Text('Legenda'),
                   ),
                 ),
-                if (error != null || warningsProblem || !widget.showWarnings)
-                  Positioned(
-                    top: 10,
-                    left: 10,
-                    right: 74,
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Material(
-                        color: const Color(0xff172732),
-                        borderRadius: BorderRadius.circular(12),
-                        child: InkWell(
-                          onTap: () => _select(0),
-                          child: Padding(
-                            padding: const EdgeInsets.all(9),
-                            child: Text(
-                              error ??
-                                  (!widget.showWarnings
-                                      ? 'Ostrzeżenia wyłączone'
-                                      : 'Sprawdź aktualność ostrzeżeń'),
-                              style: const TextStyle(
-                                color: Color(0xffffc775),
-                                fontSize: 12,
+                Positioned(
+                  top: 10,
+                  left: 10,
+                  right: 74,
+                  child: Material(
+                    color: const Color(0xf21a2938),
+                    borderRadius: BorderRadius.circular(14),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _select(0),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Text(
+                              'Oficjalne ostrzeżenia',
+                              style: TextStyle(
+                                color: Color(0xffe6edf7),
+                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
                               ),
                             ),
-                          ),
+                            const SizedBox(height: 5),
+                            if (!widget.showWarnings)
+                              const Text(
+                                'Warstwa wyłączona',
+                                style: TextStyle(color: Color(0xffffc775)),
+                              )
+                            else ...[
+                              for (final ukrainian in [false, true])
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 3),
+                                  child: Text(
+                                    '${ukrainian ? "Ukraina" : "Polska"} · ${_officialWarningStatus(ukrainian: ukrainian)}',
+                                    style: const TextStyle(
+                                      color: Color(0xffd4deeb),
+                                      fontSize: 12,
+                                    ),
+                                  ),
+                                ),
+                              if (warningError != null || warningSyncFailed)
+                                const Text(
+                                  'Sprawdź dostępność warstwy.',
+                                  style: TextStyle(
+                                    color: Color(0xffffc775),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                            ],
+                            if (error != null)
+                              const Text(
+                                'Sprawdź stan mapy.',
+                                style: TextStyle(
+                                  color: Color(0xffffc775),
+                                  fontSize: 12,
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                     ),
                   ),
+                ),
                 if (_panel != null) ...[
                   ModalBarrier(
                     dismissible: true,
