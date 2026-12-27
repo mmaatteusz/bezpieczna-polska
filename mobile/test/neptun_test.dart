@@ -179,11 +179,14 @@ void main() {
     );
     expect(neptunBasemapLabelAnchor(['background', 'water']), isNull);
     final source = File('lib/neptun.dart').readAsStringSync();
-    expect(source, contains('styles/liberty'));
+    expect(source, contains('styles/dark'));
+    expect(source, contains('NEPTUN_MAP_STYLE_URL'));
     expect(source, contains('styleString: neptunBasemapStyle'));
     expect(source, isNot(contains("id == 'place_state'")));
     expect(source, isNot(contains("['get', 'name:pl']")));
-    expect(source, contains('fillOpacity: 0.20'));
+    expect(source, contains('fillOpacity: 0.32'));
+    expect(source, contains('warningLegend'));
+    expect(source, contains('Brak koloru nie oznacza braku zagrożenia.'));
     expect(
       source,
       contains("belowLayerId: _basemapLabelAnchor ?? 'neptun-history-lines'"),

@@ -571,6 +571,9 @@ void main() {
     await tester.tap(find.text('Legenda'));
     await tester.pumpAndSettle();
     expect(find.text('Legenda NEPTUN'), findsOneWidget);
+    expect(find.text('Polska · poziom 1'), findsOneWidget);
+    expect(find.text('Ukraina · alarm'), findsOneWidget);
+    expect(find.text('Aktualność niepotwierdzona'), findsOneWidget);
     expect(find.text('Grupa różnych wpisów'), findsOneWidget);
     expect(find.text('Eurostat / EUROCONTROL'), findsNothing);
     await tester.tap(find.byTooltip('Zamknij'));
