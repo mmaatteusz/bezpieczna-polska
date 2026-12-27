@@ -481,7 +481,8 @@ class NeptunScreen extends StatefulWidget {
   State<NeptunScreen> createState() => _NeptunScreenState();
 }
 
-class _NeptunScreenState extends State<NeptunScreen> with WidgetsBindingObserver {
+class _NeptunScreenState extends State<NeptunScreen>
+    with WidgetsBindingObserver {
   NeptunData? snapshot;
   bool loading = false, online = false;
   String? error;
@@ -2558,10 +2559,7 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
         ),
       ...aviationInfo,
       if (widget.entries == null)
-        ExpansionTile(
-          title: const Text('Legenda NEPTUN'),
-          children: [legend],
-        ),
+        ExpansionTile(title: const Text('Legenda NEPTUN'), children: [legend]),
       if (error != null) Text(error!),
     ];
     if (widget.entries == null) {
@@ -2733,4 +2731,3 @@ class _NeptunMapState extends State<NeptunMap> with WidgetsBindingObserver {
     );
   }
 }
-
