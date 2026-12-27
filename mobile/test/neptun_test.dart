@@ -179,11 +179,14 @@ void main() {
     );
     expect(neptunBasemapLabelAnchor(['background', 'water']), isNull);
     final source = File('lib/neptun.dart').readAsStringSync();
-    expect(source, contains('styles/liberty'));
+    expect(source, contains('styles/dark'));
+    expect(source, contains('NEPTUN_MAP_STYLE_URL'));
     expect(source, contains('styleString: neptunBasemapStyle'));
     expect(source, isNot(contains("id == 'place_state'")));
     expect(source, isNot(contains("['get', 'name:pl']")));
-    expect(source, contains('fillOpacity: 0.20'));
+    expect(source, contains('fillOpacity: 0.32'));
+    expect(source, contains('warningLegend'));
+    expect(source, contains('Brak koloru nie oznacza braku zagrożenia.'));
     expect(
       source,
       contains("belowLayerId: _basemapLabelAnchor ?? 'neptun-history-lines'"),
@@ -408,7 +411,7 @@ void main() {
   });
 
   test(
-    'NEPTUN persistence is throttled independently from five-second live refresh',
+    'NEPTUN persistence is throttled independently from refresh interval',
     () {
       final first = NeptunData.parse(fixture(now));
       final fiveSecondsLater = NeptunData.parse(
@@ -457,6 +460,70 @@ void main() {
       expect(restarted.cachedNeptun(), isNull);
     },
   );
+
+  test('NEPTUN uncertainty outline uses reported geographic kilometers', () {
+    final ring = neptunPrecisionRing({
+      'latitude': 50.0,
+      'longitude': 20.0,
+      'precisionKm': 20.0,
+    });
+    final features = ring['features'] as List;
+    expect(features, hasLength(1));
+    final points = features.single['geometry']['coordinates'] as List;
+    expect(points, hasLength(97));
+    expect(points.first, points.last);
+    expect(points.first[0], closeTo(20, 0.00001));
+    expect(points.first[1], closeTo(50.17986, 0.0001));
+    expect(neptunPrecisionRing({'precisionKm': 20})['features'], isEmpty);
+    expect(
+      neptunPrecisionRing({
+        'latitude': 50,
+        'longitude': 20,
+        'precisionKm': 2,
+      })['features'],
+      isEmpty,
+    );
+  });
+
+  testWidgets('NEPTUN polls every minute only while foregrounded', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    var requests = 0;
+    final repository = DataRepository(
+      prefs,
+      client: MockClient((_) async {
+        requests++;
+        return jsonResponse(fixture(DateTime.now().toUtc()), 200);
+      }),
+      buildApi: 'https://example.test',
+    );
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: NeptunScreen(
+          repository: repository,
+          openSource: (_) {},
+          showMap: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(requests, 1);
+    await tester.pump(const Duration(seconds: 50));
+    expect(requests, 1);
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(requests, 2);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 120));
+    expect(requests, 2);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(requests, 3);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   testWidgets('NEPTUN screen shows live threats, attribution and history', (
     tester,
