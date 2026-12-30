@@ -1,6 +1,47 @@
 import 'package:flutter/material.dart';
 
 import 'model.dart';
+import 'dose_history.dart';
+
+// Dose-rate classes from https://monitoring.paa.gov.pl/maps-portal/
+// Exactly 0.300 stays yellow. These are display ranges, not alert levels.
+enum DoseBand {
+  green(0, '0–<0,1', '#00864D'),
+  lightGreen(0.1, '0,1–<0,2', '#A3DD45'),
+  yellow(0.2, '0,2–0,3', '#FFD42A'),
+  orange(0.3, '>0,3–<0,5', '#FF821F'),
+  red(0.5, '0,5–<2', '#E32644'),
+  purple(2, '≥2', '#882CC7'),
+  stale(null, 'Brak aktualnego pomiaru', '#929BA5');
+
+  const DoseBand(this.minimum, this.label, this.hex);
+
+  final double? minimum;
+  final String label;
+  final String hex;
+
+  Color get color => Color(int.parse('ff${hex.substring(1)}', radix: 16));
+
+  bool get verify => this == orange || this == red || this == purple;
+
+  String get description => switch (this) {
+    green => 'Typowe tło',
+    lightGreen => 'Wyższe tło',
+    yellow => 'Możliwy wzrost naturalny',
+    orange => 'Wymaga weryfikacji',
+    red => 'Znacznie podwyższony odczyt',
+    purple => 'Bardzo wysoki odczyt',
+    stale => 'Ostatni zapis',
+  };
+
+  static DoseBand forReading(num value, String unit) {
+    final dose = microDose(value, unit);
+    if (dose == 0.3) return yellow;
+    return values.lastWhere(
+      (band) => band.minimum != null && dose >= band.minimum!,
+    );
+  }
+}
 
 class RadiationData {
   final Map<String, dynamic> data;
@@ -103,22 +144,28 @@ class RadiationData {
     };
   }
 
+  DoseBand stationBand(Map point, DateTime now, bool online) {
+    final ageLimit = channelMaxAgeSeconds('PAA_MEASUREMENTS');
+    final time = DateTime.parse(point['measuredAt'] as String);
+    if (ageLimit == null ||
+        !channelFresh('PAA_MEASUREMENTS', now, online) ||
+        point['freshness'] != 'FRESH' ||
+        time.isAfter(now.add(const Duration(seconds: 30))) ||
+        now.difference(time).inSeconds >= ageLimit) {
+      return DoseBand.stale;
+    }
+    return DoseBand.forReading(point['value'] as num, point['unit'] as String);
+  }
+
   String measurementText(DateTime now, bool online) {
     if (data['measurementState'] == 'NOT_CONFIGURED') {
       return 'Pomiary PAA: źródło pomiarowe nie jest obecnie dostępne';
     }
     final items = data['measurements'] as List;
     if (items.isEmpty) return 'Pomiary PAA: brak danych';
-    final maxAgeSeconds = channelMaxAgeSeconds('PAA_MEASUREMENTS');
-    final fresh =
-        maxAgeSeconds != null &&
-        channelFresh('PAA_MEASUREMENTS', now, online) &&
-        items.every((p) {
-          final measuredAt = DateTime.parse(p['measuredAt'] as String);
-          return p['freshness'] == 'FRESH' &&
-              !measuredAt.isAfter(now.add(const Duration(seconds: 30))) &&
-              now.difference(measuredAt).inSeconds < maxAgeSeconds;
-        });
+    final fresh = items.every(
+      (p) => stationBand(p as Map, now, online) != DoseBand.stale,
+    );
     return fresh
         ? 'Dane pomiarowe aktualne'
         : 'Dane pomiarowe STALE — ostatnia zapisana kopia';

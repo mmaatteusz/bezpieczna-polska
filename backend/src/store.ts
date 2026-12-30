@@ -364,7 +364,20 @@ export class Store{
   await this.db.transaction(async db=>{const s=new Store(db),old=await s.radiationMeasurements();
    for(const p of rows){const prev=old.find(v=>v.stationId===p.stationId);if(prev&&(Date.parse(p.measuredAt)<Date.parse(prev.measuredAt)||Date.parse(p.sourceUpdatedAt)<Date.parse(prev.sourceUpdatedAt)))throw new Error('PAA_MEASUREMENT_REGRESSION');}
    await db.run('DELETE FROM radiation_measurements');
-   for(const p of rows)await db.run('INSERT INTO radiation_measurements(station_id,payload) VALUES(?,?)',[p.stationId,JSON.stringify(p)]);await s.setHealth(health);
+   for(const p of rows){
+    const prev=old.find(v=>v.stationId===p.stationId);
+    // Never trust a history supplied by the feed. A correction replaces the
+    // current sample and never creates two values at one instant.
+    const samples=new Map<number,number>();
+    const end=Date.parse(p.measuredAt);
+    if(prev&&prev.latitude===p.latitude&&prev.longitude===p.longitude){
+     for(const [t,value] of prev.history??[])samples.set(t,value);
+     samples.set(Date.parse(prev.measuredAt),prev.unit==='nSv/h'?prev.value/1000:prev.value);
+    }
+    const history=[...samples].filter(([t])=>t>=end-86400000&&t<end).slice(-288);
+    await db.run('INSERT INTO radiation_measurements(station_id,payload) VALUES(?,?)',[p.stationId,JSON.stringify({...p,history:history.length?history:undefined})]);
+   }
+   await s.setHealth(health);
   });
  }
  async health():Promise<Health[]>{return (await this.db.all('SELECT payload FROM source_health ORDER BY id')).map(r=>JSON.parse(r.payload as string) as Health);}

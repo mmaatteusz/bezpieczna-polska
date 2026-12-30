@@ -34,6 +34,11 @@ export function parsePaaArticle(html:string,url:string,now=new Date()):Event|nul
  const paragraphs=body.find('p,li').map((_,n)=>clean($(n).text())).get().filter(Boolean);
  const description=[intro,...paragraphs].filter(Boolean).join('\n\n');
  const day=DateTime.fromFormat(clean(article.find('.event-date').text()),'dd.MM.yyyy',{zone:'Europe/Warsaw'});
+ // Some PAA holiday cards are a heading, date and a single graphic.
+ // Do not let an image-only greeting stop polling actual warnings.
+ const greeting=/^(?:Wesołych Świąt(?: Bożego Narodzenia)?|Wesołych Świąt Wielkanocnych|Szczęśliwego Nowego Roku)(?: życzy PAA)?[!.]?$/iu;
+ if(article.length===1&&day.isValid&&day.startOf('day').toMillis()<=now.getTime()+86400000&&
+    greeting.test(title)&&!description&&article.find('img').length>0)return null;
  if(article.length!==1||(body.length<1||body.length>10)||!title||description.length<20||!day.isValid||day.startOf('day').toMillis()>now.getTime()+86400000)throw new Error('PAA_ARTICLE_CONTRACT_CHANGED');
  // Editorial news, reports and training are not incident messages. Unknown
  // incident wording stays UNDETERMINED; it is never interpreted as all-clear.

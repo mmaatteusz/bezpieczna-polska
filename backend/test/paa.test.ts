@@ -146,3 +146,38 @@ test('PAA PostGIS source/event transaction survives connection restart',{skip:!p
   assert.equal((await store.get(id))?.eventType,'RADIATION');await store.applySync([e],{...health(),checkedEventIds:[id]});assert.equal((await store.timeline(id)).length,1);
  }finally{await store.db.run('DELETE FROM event_revisions WHERE event_id=?',[id]);await store.db.close();}
 });
+
+test('PAA stores distinct previous readings for 24 hours in µSv/h',async()=>{
+ const store=new Store(openDb(undefined,':memory:'));
+ try{
+  await store.init();
+  const sync=(hour:number,value:number)=>store.applyRadiationSync([{...measurement,measuredAt:new Date(+now+hour*3600000).toISOString(),value}],health('PAA_MEASUREMENTS'));
+  await sync(0,100);await sync(1,110);await sync(1,115);await sync(24,120);
+  assert.deepEqual((await store.radiationMeasurements())[0].history,[[+now,0.1],[+now+3600000,0.115]]);
+  await sync(25,125);
+  assert.deepEqual((await store.radiationMeasurements())[0].history,[[+now+3600000,0.115],[+now+86400000,0.12]]);
+  assert.equal((await store.events()).length,0);
+ }finally{await store.db.close();}
+});
+
+test('PAA image-only holiday card does not block the warning feed',()=>{
+ const card=(title:string)=>`<main><article><h2>${title}</h2><p class="event-date">20.09.2026</p><img alt="kartka"></article></main>`;
+ assert.equal(parsePaaArticle(card('Wesołych Świąt Bożego Narodzenia życzy PAA!'),url,now),null);
+ assert.throws(()=>parsePaaArticle(card('Komunikat PAA'),url,now),/PAA_ARTICLE_CONTRACT_CHANGED/);
+});
+
+test('PAA queries the UTC hour and falls back one hour across midnight only on empty data',async()=>{
+ const at=new Date('2026-12-30T08:24:00Z');
+ const url=new URL(paaMeasurementsUrl(at));
+ assert.equal(url.searchParams.get('viewparams'),'date_from:2026-12-30T08:00:00.000Z;date_to:2026-12-30T08:00:00.000Z');
+ assert.ok(isAllowedPaaMeasurementsUrl(url.href));
+ assert.equal(isAllowedPaaMeasurementsUrl(url.href.replace('T08','T29')),false);
+ const calls:string[]=[];
+ const batch=await paaMeasurementsAdapter.sync({now:new Date('2026-12-30T00:03:00Z'),fetchText:async u=>{
+  calls.push(u);
+  return calls.length===1?'{"type":"FeatureCollection","features":[]}':measurementGeoJson('2026-12-29 23:00');
+ }});
+ assert.equal(calls.length,2);
+ assert.equal(calls[1],paaMeasurementsUrl(new Date('2026-12-29T23:00:00Z')));
+ assert.equal(batch.radiationMeasurements?.[0].measuredAt,'2026-12-29T23:00:00.000Z');
+});

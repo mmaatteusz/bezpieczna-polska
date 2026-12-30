@@ -322,7 +322,7 @@ function messageFor(e:Event,kind:string,category:PushCategory,entityId:string,no
  const channelId=rcbDeadline!==null&&e.severity!=='CRITICAL'?'bp_alerts_warning':notificationChannel(e,kind);
  const priority=channelId==='bp_alerts_info'?'normal':'high';
  return {
-  title:(prefix+': '+e.title).slice(0,160),
+  title:((e.sources.some(s=>s.id==='PAA')?'PAA • '+(kind==='NEW'?'Ostrzeżenie radiacyjne':prefix):prefix)+': '+e.title).slice(0,160),
   body,
   collapseKey:entityId.slice(0,80),
   data:{schemaVersion:'1',eventId:e.id,category,kind,severity:e.severity,channelId,notificationTag:'bp-alert:'+entityId},
@@ -344,6 +344,14 @@ export async function queuePushChanges(db:PushDb,changes:PushEventChange[],event
  for(const change of changes){
   const current=currentById.get(change.current.id)??change.current,incident=incidentsByEvent.get(current.id);
   if(incident&&incident.primaryEventId!==current.id)continue;
+  if(current.sources.some(s=>s.id==='PAA_MEASUREMENTS'))continue;
+  if(current.sources.some(s=>s.id==='PAA')){
+   if(current.eventType!=='RADIATION'||current.radiationAssessment?.state!=='WARNING'||
+      !current.officialWarning||current.lifecycle!=='ACTIVE'||
+      !current.sources.some(s=>s.id==='PAA'&&s.tier===1)||
+      (current.validFrom&&Date.parse(current.validFrom)>now.getTime())||
+      (current.validTo&&Date.parse(current.validTo)<=now.getTime()))continue;
+  }
   const rcbDeadline=rcbPublicationDeadline(current,now),rso=pushRsoNotice(current);
   const decision=relevantChange(change.previous,current,rcbDeadline,rso);if(!decision)continue;
   const entityId=incident?.id??current.id;
