@@ -12,8 +12,9 @@ List<DoseSample> doseHistory(Map station, DateTime now, [Object? local]) {
   final end = now.millisecondsSinceEpoch;
   final start = end - const Duration(hours: 24).inMilliseconds;
   final samples = <int, double>{};
-  final latest = DateTime.parse(station['measuredAt'] as String)
-      .millisecondsSinceEpoch;
+  final latest = DateTime.parse(
+    station['measuredAt'] as String,
+  ).millisecondsSinceEpoch;
   for (final rows in [local, station['history']]) {
     if (rows is! List) continue;
     for (final row in rows) {
