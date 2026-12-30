@@ -27,4 +27,4 @@ jobs:
           set -euo pipefail
           test -n "$API_BASE_URL"
           [[ "$TARGET_SHA" =~ ^[a-f0-9]{40}$ ]]
-          gh workflow run oracle-deploy.yml --ref main -f "target_sha=$TARGET_SHA" -f "api_base_url=$API_BASE_URL"
+          gh workflow run oracle-deploy.yml --repo "$GITHUB_REPOSITORY" --ref main -f "target_sha=$TARGET_SHA" -f "api_base_url=$API_BASE_URL"
