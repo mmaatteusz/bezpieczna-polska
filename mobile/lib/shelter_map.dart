@@ -1,5 +1,6 @@
 import 'radiation.dart';
 import 'dose_sheet.dart';
+import 'paa_hourly.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -75,7 +76,21 @@ class _MapLegend extends StatelessWidget {
                 runSpacing: 4,
                 children: [
                   for (final band in DoseBand.values)
-                    _MapLegendItem(color: band.color, label: band.label),
+                    if (band != DoseBand.stale)
+                      _MapLegendItem(color: band.color, label: band.label),
+                  const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.radio_button_unchecked, size: 14),
+                      SizedBox(width: 4),
+                      Flexible(
+                        child: Text(
+                          'Pierścień • ostatni zapis',
+                          style: TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
               const SizedBox(height: 4),
@@ -701,7 +716,12 @@ class _ShelterMapState extends State<ShelterMap> {
       widget.repository.officialMapWarnings.addListener(updateDirectWarnings);
       directFeeds = widget.repository.officialMapWarnings.cached();
     }
-    if (oldWidget.radiation != widget.radiation) {
+    if (oldWidget.region != widget.region ||
+        oldWidget.repository != widget.repository ||
+        (oldWidget.radiation != widget.radiation &&
+            (radiationOverride == null ||
+                !showRadiation ||
+                widget.radiation == null))) {
       radiationOverride = null;
       radiationOverrideOnline = false;
       radiationLastFetch = null;
@@ -750,12 +770,41 @@ class _ShelterMapState extends State<ShelterMap> {
     radiationRefreshRunning = true;
     radiationLastFetch = now;
     try {
-      final snapshot = await widget.repository.refresh(widget.region);
+      final region = widget.region;
+      final repo = widget.repository;
+      final generation = repo.dataGeneration;
+      final snapshot = await repo.refresh(region);
       final raw = snapshot.data['radiation'];
       if (raw is! Map) throw const FormatException('Brak danych PAA');
-      final normalized = Map<String, dynamic>.from(raw);
-      RadiationData.parse(normalized);
-      if (!mounted) return;
+      var normalized = RadiationData.parse(raw).data;
+      if (!mounted ||
+          !showRadiation ||
+          widget.region != region ||
+          repo != widget.repository ||
+          generation != repo.dataGeneration) {
+        return;
+      }
+      try {
+        final updated = await refreshPaaHours(
+          repo.client,
+          normalized,
+          DateTime.now(),
+        );
+        if (!identical(updated, normalized) &&
+            generation == repo.dataGeneration) {
+          normalized = updated;
+          await repo.recordDoseHistory(region, normalized);
+        }
+      } catch (_) {
+        // Keep the dated server values if the official hourly feed is unavailable.
+      }
+      if (!mounted ||
+          !showRadiation ||
+          widget.region != region ||
+          repo != widget.repository ||
+          generation != repo.dataGeneration) {
+        return;
+      }
       setState(() {
         radiationOverride = normalized;
         radiationOverrideOnline = true;
@@ -932,9 +981,33 @@ class _ShelterMapState extends State<ShelterMap> {
             'to-color',
             ['get', 'doseColor'],
           ],
-          circleRadius: 7,
-          circleStrokeColor: '#182631',
-          circleStrokeWidth: 1.5,
+          circleRadius: [
+            'case',
+            ['get', 'archived'],
+            5,
+            7,
+          ],
+          circleOpacity: [
+            'case',
+            ['get', 'archived'],
+            0.0,
+            1.0,
+          ],
+          circleStrokeColor: [
+            'case',
+            ['get', 'archived'],
+            [
+              'to-color',
+              ['get', 'doseColor'],
+            ],
+            ['to-color', '#182631'],
+          ],
+          circleStrokeWidth: [
+            'case',
+            ['get', 'archived'],
+            3,
+            1.5,
+          ],
         ),
       );
       await c.addSource('shelters', GeojsonSourceProperties(data: empty));
@@ -1446,7 +1519,11 @@ class _ShelterMapState extends State<ShelterMap> {
             },
             'properties': {
               'stationId': p['stationId'],
-              'doseColor': band.hex,
+              'doseColor': DoseBand.forReading(
+                p['value'] as num,
+                p['unit'] as String,
+              ).hex,
+              'archived': band == DoseBand.stale,
               'verify': band.verify,
             },
           };

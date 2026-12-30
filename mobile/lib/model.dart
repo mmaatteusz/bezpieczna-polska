@@ -908,6 +908,20 @@ class DataRepository {
     return result;
   }
 
+  Future<void> recordDoseHistory(String r, Map radiation) async {
+    final points = radiation['measurements'] as List;
+    if (points.isNotEmpty) {
+      try {
+        final cache = doseKey(r);
+        final old = prefs.getString(cache);
+        final next = mergeDoseCache(points, old, DateTime.now());
+        if (next != old) await prefs.setString(cache, next);
+      } catch (_) {
+        // Optional station history must not invalidate an accepted snapshot.
+      }
+    }
+  }
+
   String doseKey(String r) => 'snapshot:paa24:$api:$r';
 
   List<DoseSample> stationHistory(String r, Map p, DateTime now) {
@@ -981,17 +995,7 @@ class DataRepository {
     await prefs.setString(key, raw);
     final radiation = s.data['radiation'];
     if (ticket == _generation && radiation is Map) {
-      final points = radiation['measurements'] as List;
-      if (points.isNotEmpty) {
-        try {
-          final cache = doseKey(r);
-          final old = prefs.getString(cache);
-          final next = mergeDoseCache(points, old, DateTime.now());
-          if (next != old) await prefs.setString(cache, next);
-        } catch (_) {
-          // Optional station history must not invalidate an accepted snapshot.
-        }
-      }
+      await recordDoseHistory(r, radiation);
     }
     return s;
   }

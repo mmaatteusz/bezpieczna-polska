@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:bezpieczna_polska/paa_hourly.dart';
 
 import 'package:flutter/material.dart';
 import 'package:bezpieczna_polska/dose_sheet.dart';
@@ -32,6 +33,78 @@ Map<String, dynamic> radiation(DateTime now) => {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime.utc(2026, 9, 21, 12);
+  test(
+    'PAA replaces midnight data at 09:24 CET without changing warnings',
+    () async {
+      final at = DateTime.utc(2026, 12, 30, 8, 24);
+      final midnight = DateTime.utc(2026, 12, 30).toIso8601String();
+      final source = {
+        ...radiation(at),
+        'measurementState': 'STALE',
+        'measurements': [
+          {
+            'stationId': 'rad',
+            'name': 'Radawiec Duży',
+            'latitude': 51.2,
+            'longitude': 22.4,
+            'measuredAt': midnight,
+            'sourceUpdatedAt': midnight,
+            'unit': 'µSv/h',
+            'value': 0.087,
+            'freshness': 'STALE',
+          },
+        ],
+      };
+      var calls = 0;
+      final client = MockClient((request) async {
+        calls++;
+        expect(request.url.host, 'monitoring.paa.gov.pl');
+        expect(
+          request.url.queryParameters['viewparams'],
+          contains(calls == 1 ? 'T08:00' : 'T07:00'),
+        );
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'type': 'FeatureCollection',
+              'features': [
+                if (calls == 2)
+                  {
+                    'geometry': {
+                      'type': 'Point',
+                      'coordinates': [22.4, 51.2],
+                    },
+                    'properties': {
+                      'stacja': 'Radawiec Duży',
+                      'tip_date': '2026-12-30 07:00',
+                      'tip_value': '0.089 µSv/h',
+                    },
+                  },
+              ],
+            }),
+          ),
+          200,
+        );
+      });
+      final updated = await refreshPaaHours(client, source, at);
+      final p = (updated['measurements'] as List).single as Map;
+      expect(p['value'], 0.089);
+      expect(
+        RadiationData.parse(updated).stationBand(p, at, true),
+        DoseBand.green,
+      );
+      expect(updated['messages'], source['messages']);
+      expect(updated['measuredValuesAffectHazard'], isFalse);
+      expect(await refreshPaaHours(client, updated, at), same(updated));
+      expect(calls, 2);
+      expect(
+        paaHour(
+          DateTime.utc(2026, 12, 30, 0, 3).subtract(const Duration(hours: 1)),
+        ).queryParameters['viewparams'],
+        contains('2026-12-29T23:00'),
+      );
+    },
+  );
   test('24h history merges cached samples and authoritative corrections', () {
     final now = DateTime.utc(2026, 12, 30, 12);
     final end = now.millisecondsSinceEpoch;

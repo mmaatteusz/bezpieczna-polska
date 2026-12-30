@@ -55,7 +55,23 @@ String mergeDoseCache(List points, String? raw, DateTime now) {
   final updated = <String, List>{};
   for (final p in points.cast<Map>()) {
     final key = stationKey(p);
-    final rows = doseHistory(p, now, old[key]).reversed.take(289);
+    final prior = old[key];
+    final end = now.millisecondsSinceEpoch;
+    final merged = <int, double>{};
+    if (prior is List) {
+      for (final row in prior) {
+        if (row case [int t, num value]) {
+          if (t >= end - 86400000 && t <= end && value >= 0 && value.isFinite) {
+            merged[t] = value.toDouble();
+          }
+        }
+      }
+    }
+    for (final (t, v) in doseHistory(p, now)) {
+      merged[t] = v;
+    }
+    final times = merged.keys.toList()..sort();
+    final rows = times.reversed.take(289).map((t) => (t, merged[t]!));
     updated[key] = [
       for (final sample in rows) [sample.$1, sample.$2],
     ];

@@ -26,6 +26,10 @@ class DoseSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dose = microDose(point['value'] as num, point['unit'] as String);
+    final age = now.difference(DateTime.parse(point['measuredAt'] as String));
+    final ageLabel = age.isNegative
+        ? 'czas do sprawdzenia'
+        : '${age.inHours} godz. ${age.inMinutes.remainder(60)} min temu';
     final recent = band != DoseBand.stale && samples.length >= 2;
     final delta = recent
         ? samples.last.$2 - samples[samples.length - 2].$2
@@ -50,7 +54,13 @@ class DoseSheet extends StatelessWidget {
             const SizedBox(height: 8),
             Row(
               children: [
-                Icon(Icons.circle, color: band.color, size: 18),
+                Icon(
+                  band == DoseBand.stale
+                      ? Icons.radio_button_unchecked
+                      : Icons.circle,
+                  color: DoseBand.forReading(dose, 'µSv/h').color,
+                  size: 18,
+                ),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
@@ -63,9 +73,11 @@ class DoseSheet extends StatelessWidget {
             Text('Pomiar: ${stamp(point['measuredAt'])}'),
             Text(
               band == DoseBand.stale
-                  ? 'Brak aktualnego pomiaru • ostatni zapis'
+                  ? 'Ostatni zapis • $ageLabel. Aktualność niepotwierdzona.'
                   : '${band.description} • ${band.label} µSv/h',
             ),
+            if (point['directPaa'] == true)
+              const Text('Odczyt bezpośrednio z PAA'),
             if (band.verify)
               const Padding(
                 padding: EdgeInsets.only(top: 10),
