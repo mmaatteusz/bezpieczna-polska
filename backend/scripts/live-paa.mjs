@@ -19,6 +19,7 @@ const communication=await paaAdapter.sync({now,fetchText:async url=>{
 let measurements={state:'UNAVAILABLE',source:PAA_MEASUREMENTS_BASE,adapterVersion:paaMeasurementsAdapter.version,count:0,errorCode:null};
 try{
  const batch=await paaMeasurementsAdapter.sync({now,fetchText:fetchPublic});
+ const times=(batch.radiationMeasurements??[]).map(p=>p.measuredAt).sort(); console.log(JSON.stringify({requestedAt:now.toISOString(),oldest:times.at(0),latest:times.at(-1),pages:batch.pagesFetched}));
  measurements={state:'AVAILABLE',source:PAA_MEASUREMENTS_BASE,adapterVersion:paaMeasurementsAdapter.version,count:batch.radiationMeasurements?.length??0,errorCode:null};
 }catch(error){
  const message=error instanceof Error?error.message:'SOURCE_SYNC_FAILED';

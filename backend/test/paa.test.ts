@@ -165,3 +165,19 @@ test('PAA image-only holiday card does not block the warning feed',()=>{
  assert.equal(parsePaaArticle(card('Wesołych Świąt Bożego Narodzenia życzy PAA!'),url,now),null);
  assert.throws(()=>parsePaaArticle(card('Komunikat PAA'),url,now),/PAA_ARTICLE_CONTRACT_CHANGED/);
 });
+
+test('PAA queries the UTC hour and falls back one hour across midnight only on empty data',async()=>{
+ const at=new Date('2026-12-30T08:24:00Z');
+ const url=new URL(paaMeasurementsUrl(at));
+ assert.equal(url.searchParams.get('viewparams'),'date_from:2026-12-30T08:00:00.000Z;date_to:2026-12-30T08:00:00.000Z');
+ assert.ok(isAllowedPaaMeasurementsUrl(url.href));
+ assert.equal(isAllowedPaaMeasurementsUrl(url.href.replace('T08','T29')),false);
+ const calls:string[]=[];
+ const batch=await paaMeasurementsAdapter.sync({now:new Date('2026-12-30T00:03:00Z'),fetchText:async u=>{
+  calls.push(u);
+  return calls.length===1?'{"type":"FeatureCollection","features":[]}':measurementGeoJson('2026-12-29 23:00');
+ }});
+ assert.equal(calls.length,2);
+ assert.equal(calls[1],paaMeasurementsUrl(new Date('2026-12-29T23:00:00Z')));
+ assert.equal(batch.radiationMeasurements?.[0].measuredAt,'2026-12-29T23:00:00.000Z');
+});
