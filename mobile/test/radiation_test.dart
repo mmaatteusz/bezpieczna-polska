@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
+import 'package:bezpieczna_polska/dose_sheet.dart';
+
 import 'package:bezpieczna_polska/dose_history.dart';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -62,6 +65,35 @@ void main() {
     );
     expect(samples.map((e) => e.$2), [0.09, 0.11, 0.3]);
     expect(doseHistory(before, now.add(const Duration(hours: 24))), isEmpty);
+  });
+  testWidgets('PAA shows verification only for a fresh high reading', (
+    tester,
+  ) async {
+    final t = now.millisecondsSinceEpoch;
+    final p = {
+      'name': 'Test',
+      'value': 301,
+      'unit': 'nSv/h',
+      'measuredAt': now.toIso8601String(),
+    };
+    Future<void> show(DoseBand band, List<DoseSample> samples) =>
+        tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: DoseSheet(point: p, band: band, samples: samples, now: now),
+            ),
+          ),
+        );
+    await show(DoseBand.orange, [(t - 3600000, 0.2), (t, 0.301)]);
+    expect(find.textContaining('Wzrost względem'), findsOneWidget);
+    expect(find.textContaining('Powyżej 0,3'), findsOneWidget);
+    expect(find.text('0,301 µSv/h'), findsOneWidget);
+    await show(DoseBand.orange, [(t, 0.301)]);
+    expect(find.textContaining('Trend pojawi'), findsOneWidget);
+    await show(DoseBand.stale, []);
+    expect(find.textContaining('Powyżej 0,3'), findsNothing);
+    expect(find.textContaining('Brak pomiarów'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
   test('PAA dose bands respect verification threshold in both units', () {
     final bands = DoseBand.values.where((b) => b != DoseBand.stale).toList();

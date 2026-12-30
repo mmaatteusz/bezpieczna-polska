@@ -1379,8 +1379,9 @@ class _ShelterMapState extends State<ShelterMap> {
           _pulseBusy ||
           !mounted ||
           !widget.active ||
-          !showRadiation)
+          !showRadiation) {
         return;
+      }
       _pulseBusy = true;
       try {
         await c.setLayerProperties(
