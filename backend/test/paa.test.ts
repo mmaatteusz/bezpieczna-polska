@@ -146,3 +146,16 @@ test('PAA PostGIS source/event transaction survives connection restart',{skip:!p
   assert.equal((await store.get(id))?.eventType,'RADIATION');await store.applySync([e],{...health(),checkedEventIds:[id]});assert.equal((await store.timeline(id)).length,1);
  }finally{await store.db.run('DELETE FROM event_revisions WHERE event_id=?',[id]);await store.db.close();}
 });
+
+test('PAA stores distinct previous readings for 24 hours in µSv/h',async()=>{
+ const store=new Store(openDb(undefined,':memory:'));
+ try{
+  await store.init();
+  const sync=(hour:number,value:number)=>store.applyRadiationSync([{...measurement,measuredAt:new Date(+now+hour*3600000).toISOString(),value}],health('PAA_MEASUREMENTS'));
+  await sync(0,100);await sync(1,110);await sync(1,115);await sync(24,120);
+  assert.deepEqual((await store.radiationMeasurements())[0].history,[[+now,0.1],[+now+3600000,0.115]]);
+  await sync(25,125);
+  assert.deepEqual((await store.radiationMeasurements())[0].history,[[+now+3600000,0.115],[+now+86400000,0.12]]);
+  assert.equal((await store.events()).length,0);
+ }finally{await store.db.close();}
+});

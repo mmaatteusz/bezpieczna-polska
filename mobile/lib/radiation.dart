@@ -1,14 +1,15 @@
 import 'package:flutter/material.dart';
 
 import 'model.dart';
+import 'dose_history.dart';
 
 // Dose-rate classes from https://monitoring.paa.gov.pl/maps-portal/
-// Lower bounds are inclusive. These are display ranges, not alert levels.
+// Exactly 0.300 stays yellow. These are display ranges, not alert levels.
 enum DoseBand {
-  green(0, '0–<0,1', '#18B568'),
-  turquoise(0.1, '0,1–<0,2', '#00BFD9'),
-  yellow(0.2, '0,2–<0,3', '#FFD42A'),
-  orange(0.3, '0,3–<0,5', '#FF821F'),
+  green(0, '0–<0,1', '#00864D'),
+  lightGreen(0.1, '0,1–<0,2', '#A3DD45'),
+  yellow(0.2, '0,2–0,3', '#FFD42A'),
+  orange(0.3, '>0,3–<0,5', '#FF821F'),
   red(0.5, '0,5–<2', '#E32644'),
   purple(2, '≥2', '#882CC7'),
   stale(null, 'Brak aktualnego pomiaru', '#929BA5');
@@ -21,12 +22,21 @@ enum DoseBand {
 
   Color get color => Color(int.parse('ff${hex.substring(1)}', radix: 16));
 
+  bool get verify => this == orange || this == red || this == purple;
+
+  String get description => switch (this) {
+    green => 'Typowe tło',
+    lightGreen => 'Wyższe tło',
+    yellow => 'Możliwy wzrost naturalny',
+    orange => 'Wymaga weryfikacji',
+    red => 'Znacznie podwyższony odczyt',
+    purple => 'Bardzo wysoki odczyt',
+    stale => 'Ostatni zapis',
+  };
+
   static DoseBand forReading(num value, String unit) {
-    final dose = switch (unit) {
-      'nSv/h' => value / 1000,
-      'µSv/h' => value.toDouble(),
-      _ => throw const FormatException('Nieznana jednostka PAA'),
-    };
+    final dose = microDose(value, unit);
+    if (dose == 0.3) return yellow;
     return values.lastWhere(
       (band) => band.minimum != null && dose >= band.minimum!,
     );

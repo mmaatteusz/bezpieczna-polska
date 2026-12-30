@@ -4,6 +4,8 @@ import {publicSourceHealth,sourceHealth,type Event,type Health} from './domain.j
 // WFS/GeoJSON adapter. Measurements are informational evidence and never
 // independently create or clear a radiological warning.
 export const radiationMeasurementSchema=z.object({
+ // Previous samples as [UTC milliseconds, µSv/h]. One day at 5 min cadence.
+ history:z.array(z.tuple([z.number().int(),z.number().finite().nonnegative()])).max(288).optional(),
  stationId:z.string().min(1).max(100),name:z.string().min(1).max(200),
  latitude:z.number().min(49).max(55).nullable(),longitude:z.number().min(14).max(24.2).nullable(),
  measuredAt:z.iso.datetime({offset:true}),value:z.number().finite().nonnegative(),

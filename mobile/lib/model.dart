@@ -3,6 +3,7 @@ import 'official_map_warnings.dart';
 import 'neptun.dart';
 import 'neptun_warnings.dart';
 import 'radiation.dart';
+import 'dose_history.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -112,9 +113,8 @@ class SafetyEvent {
     final items = data['_reports'] == null
         ? (data['sources'] as List).cast<Map>()
         : reports.expand((e) => (e.data['sources'] as List).cast<Map>());
-    return {
-      for (final s in items) s['id']: Map<String, dynamic>.from(s),
-    }.values.toList();
+    return {for (final s in items) s['id']: Map<String, dynamic>.from(s)}.values
+        .toList();
   }
 
   bool get isRcb => sources.any((s) => s['id'] == 'RCB');
@@ -352,9 +352,8 @@ class Snapshot {
           data[national ? 'nationalStatus' : 'status']['validUntil'] as String,
         ),
       ) &&
-      !DateTime.parse(
-        data['serverTime'] as String,
-      ).isAfter(now.add(const Duration(seconds: 30)));
+      !DateTime.parse(data['serverTime'] as String)
+          .isAfter(now.add(const Duration(seconds: 30)));
   String statusText(
     DateTime now, {
     required bool online,
@@ -907,6 +906,13 @@ class DataRepository {
     return result;
   }
 
+  String doseKey(String r) => 'snapshot:paa24:$api:$r';
+
+  List<DoseSample> stationHistory(String r, Map p, DateTime now) {
+    final cache = readDoseCache(prefs.getString(doseKey(r)));
+    return doseHistory(p, now, cache[stationKey(p)]);
+  }
+
   String cacheKey(String r) => 'snapshot:$api:$r';
   Snapshot? cached(String r) {
     try {
@@ -971,6 +977,20 @@ class DataRepository {
       );
     }
     await prefs.setString(key, raw);
+    final radiation = s.data['radiation'];
+    if (ticket == _generation && radiation is Map) {
+      final points = radiation['measurements'] as List;
+      if (points.isNotEmpty) {
+        try {
+          final cache = doseKey(r);
+          final old = prefs.getString(cache);
+          final next = mergeDoseCache(points, old, DateTime.now());
+          if (next != old) await prefs.setString(cache, next);
+        } catch (_) {
+          // Optional station history must not invalidate an accepted snapshot.
+        }
+      }
+    }
     return s;
   }
 

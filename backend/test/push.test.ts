@@ -561,3 +561,18 @@ test('PostGIS restart preserves push outbox and encrypted device token',{skip:!p
   await db.run('DELETE FROM event_revisions WHERE event_id=?',['push-fixture-'+eventId]);await db.run("DELETE FROM incident_revisions WHERE payload LIKE ?",['%push-fixture-'+eventId+'%']);await db.close();
  }
 });
+
+test('PAA pushes only confirmed active warnings, never readings or exercises',async()=>{
+ const {db,push}=await setup();
+ try{
+  await push.register(registerBody(deviceA),secret,now);
+  const warning=event('paa',{eventType:'RADIATION',severity:'HIGH',sources:[{id:'PAA',name:'PAA',url:'https://www.gov.pl/web/paa/',tier:1}],radiationAssessment:{state:'WARNING',evidence:'Test'}});
+  const queue=(current:Event)=>queuePushChanges(db,[{previous:null,current}],[current],[],now);
+  assert.equal(await queue({...warning,sources:[{...warning.sources[0],id:'PAA_MEASUREMENTS'}]}),0);
+  assert.equal(await queue({...warning,radiationAssessment:{state:'INFORMATION',evidence:null}}),0);
+  assert.equal(await queue({...warning,messageContext:'EXERCISE'}),0);
+  assert.equal(await queue({...warning,validTo:iso(-1000)}),0);
+  assert.equal(await queue(warning),1);
+  assert.match(String((await outbox(db))[0].payload),/PAA • Ostrzeżenie radiacyjne/);
+ }finally{await db.close();}
+});

@@ -1,4 +1,5 @@
 import 'radiation.dart';
+import 'dose_sheet.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -79,7 +80,7 @@ class _MapLegend extends StatelessWidget {
               ),
               const SizedBox(height: 4),
               Text(
-                'Kolory pokazują wyniki pomiarów, nie poziomy alarmowe.',
+                'Pulsująca obwódka powyżej 0,3 µSv/h oznacza odczyt wymagający weryfikacji. Pomiar nie jest alarmem.',
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
@@ -218,9 +219,8 @@ class _ShelterMapState extends State<ShelterMap> {
     final national = nationalSnapshot;
     if (local == null || local.region != 'PL') return national;
     if (national == null ||
-        DateTime.parse(
-          local.data['serverTime'] as String,
-        ).isAfter(DateTime.parse(national.data['serverTime'] as String))) {
+        DateTime.parse(local.data['serverTime'] as String)
+            .isAfter(DateTime.parse(national.data['serverTime'] as String))) {
       return local;
     }
     return national;
@@ -244,9 +244,8 @@ class _ShelterMapState extends State<ShelterMap> {
       '${overview.sources['RSO']?['lastSuccess'] ?? ''}',
     );
     return rsoUpdated != null &&
-        !DateTime.parse(
-          snapshot.data['serverTime'] as String,
-        ).isBefore(rsoUpdated);
+        !DateTime.parse(snapshot.data['serverTime'] as String)
+            .isBefore(rsoUpdated);
   }
 
   List<SafetyEvent> get contextEvents {
@@ -723,6 +722,7 @@ class _ShelterMapState extends State<ShelterMap> {
     if (!oldWidget.active && widget.active) {
       idle();
     } else if (oldWidget.active && !widget.active) {
+      _updatePulse(false);
       debounce?.cancel();
       onlineRetry?.cancel();
     }
@@ -775,6 +775,7 @@ class _ShelterMapState extends State<ShelterMap> {
     ready = false;
     controller = null;
     debounce?.cancel();
+    _pulse?.cancel();
     clock?.cancel();
     styleFallback?.cancel();
     onlineRetry?.cancel();
@@ -790,15 +791,13 @@ class _ShelterMapState extends State<ShelterMap> {
         await c.setStyle(offlineStyle);
         if (mounted) {
           setState(
-            () => message =
-                'OFFLINE MAPA • podkład sieciowy nie odpowiedział. Uruchomiono lokalne płótno dla zapisanych overlayów.',
+            () => message = 'OFFLINE MAPA • podkład sieciowy nie odpowiedział. Uruchomiono lokalne płótno dla zapisanych overlayów.',
           );
         }
       } catch (_) {
         if (mounted) {
           setState(
-            () => message =
-                'Nie udało się uruchomić ani podkładu online, ani lokalnego płótna mapy.',
+            () => message = 'Nie udało się uruchomić ani podkładu online, ani lokalnego płótna mapy.',
           );
         }
       }
@@ -833,21 +832,13 @@ class _ShelterMapState extends State<ShelterMap> {
       await c.setSymbolIconAllowOverlap(true);
       await c.setSymbolIconIgnorePlacement(true);
       if (!widget.ukraine) {
-        final voivodeships =
-            jsonDecode(
-                  await rootBundle.loadString(
-                    'assets/poland_voivodeships_min.geojson',
-                  ),
-                )
-                as Map<String, dynamic>;
+        final voivodeships = jsonDecode(
+          await rootBundle.loadString('assets/poland_voivodeships_min.geojson'),
+        ) as Map<String, dynamic>;
         try {
-          final rawAnchors =
-              jsonDecode(
-                    await rootBundle.loadString(
-                      'assets/poland_powiat_centroids.json',
-                    ),
-                  )
-                  as Map<String, dynamic>;
+          final rawAnchors = jsonDecode(
+            await rootBundle.loadString('assets/poland_powiat_centroids.json'),
+          ) as Map<String, dynamic>;
           final rawPowiaty = rawAnchors['powiaty'];
           if (rawAnchors['schemaVersion'] != 2 || rawPowiaty is! Map) {
             throw const FormatException('Niepoprawne centroidy TERYT');
@@ -911,6 +902,16 @@ class _ShelterMapState extends State<ShelterMap> {
         ),
       );
       await c.addSource('radiation', GeojsonSourceProperties(data: empty));
+      await c.addCircleLayer(
+        'radiation',
+        'radiation-halo',
+        _halo(0),
+        filter: [
+          '==',
+          ['get', 'verify'],
+          true,
+        ],
+      );
       await c.addCircleLayer(
         'radiation',
         'radiation-points',
@@ -1350,6 +1351,52 @@ class _ShelterMapState extends State<ShelterMap> {
     await refreshGpsInterferenceForCurrentViewport();
   }
 
+  Timer? _pulse;
+  bool _pulseBusy = false;
+
+  CircleLayerProperties _halo(double phase) => CircleLayerProperties(
+    circleRadius: 11 + phase * 6,
+    circleOpacity: 0,
+    circleStrokeColor: '#B54209',
+    circleStrokeWidth: 2.5,
+    circleStrokeOpacity: 0.95 - phase * 0.68,
+  );
+
+  void _updatePulse(bool needed) {
+    if (!needed ||
+        !mounted ||
+        !widget.active ||
+        !showRadiation ||
+        MediaQuery.disableAnimationsOf(context)) {
+      _pulse?.cancel();
+      _pulse = null;
+      return;
+    }
+    _pulse ??= Timer.periodic(const Duration(milliseconds: 80), (timer) async {
+      final c = controller;
+      if (c == null ||
+          !ready ||
+          _pulseBusy ||
+          !mounted ||
+          !widget.active ||
+          !showRadiation)
+        return;
+      _pulseBusy = true;
+      try {
+        await c.setLayerProperties(
+          'radiation-halo',
+          _halo((timer.tick % 24) / 24),
+        );
+      } catch (_) {
+        // The map style may be reloading.
+        timer.cancel();
+        if (identical(_pulse, timer)) _pulse = null;
+      } finally {
+        _pulseBusy = false;
+      }
+    });
+  }
+
   Future<void> renderRadiation(
     MapLibreMapController c,
     List<double> bbox,
@@ -1374,26 +1421,32 @@ class _ShelterMapState extends State<ShelterMap> {
                   p['latitude'] <= north,
             )
             .toList();
+        var hasHighReading = false;
+        final features = visible.map((p) {
+          final band = data!.stationBand(p, now, online);
+          hasHighReading = hasHighReading || band.verify;
+          return {
+            'type': 'Feature',
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [p['longitude'], p['latitude']],
+            },
+            'properties': {
+              'stationId': p['stationId'],
+              'doseColor': band.hex,
+              'verify': band.verify,
+            },
+          };
+        }).toList();
         await c.setGeoJsonSource('radiation', {
           'type': 'FeatureCollection',
-          'features': visible
-              .map(
-                (p) => {
-                  'type': 'Feature',
-                  'geometry': {
-                    'type': 'Point',
-                    'coordinates': [p['longitude'], p['latitude']],
-                  },
-                  'properties': {
-                    ...Map<String, dynamic>.from(p),
-                    'doseColor': data!.stationBand(p, now, online).hex,
-                  },
-                },
-              )
-              .toList(),
+          'features': features,
         });
+        if (!mounted) return;
+        _updatePulse(hasHighReading);
         updateMapLegend(bbox, radiationVisible: visible.isNotEmpty);
       } catch (_) {
+        _updatePulse(false);
         // A broken PAA payload must never break shelters/events on the map.
         await c.setGeoJsonSource('radiation', empty);
         updateMapLegend(bbox, radiationVisible: false);
@@ -1656,28 +1709,28 @@ class _ShelterMapState extends State<ShelterMap> {
           'radiation-points',
         ], null);
         if (points.isNotEmpty && mounted) {
-          final p = (points.first as Map)['properties'] as Map;
-          final data = currentRadiation == null
-              ? null
-              : RadiationData.parse(currentRadiation);
-          final band = data?.stationBand(
+          final properties = (points.first as Map)['properties'] as Map;
+          if (currentRadiation == null) return;
+          final data = RadiationData.parse(currentRadiation);
+          final p = (data.data['measurements'] as List)
+              .cast<Map>()
+              .where((m) => m['stationId'] == properties['stationId'])
+              .firstOrNull;
+          if (p == null) return;
+          final now = DateTime.now();
+          final band = data.stationBand(p, now, currentRadiationOnline);
+          final samples = widget.repository.stationHistory(
+            widget.region,
             p,
-            DateTime.now(),
-            currentRadiationOnline,
+            now,
           );
-          final status = band == null || band == DoseBand.stale
-              ? 'Brak aktualnego pomiaru • ostatni zapis'
-              : 'Przedział: ${band.label} µSv/h';
           await showModalBottomSheet<void>(
             context: context,
-            builder: (_) => SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(20),
-                child: Text(
-                  '${p['name']}\n${p['value'].toString().replaceAll('.', ',')} ${p['unit']}\nPomiar: ${stamp(p['measuredAt'])}\n$status\nPomiar nie jest alarmem.',
-                ),
-              ),
-            ),
+            isScrollControlled: true,
+            useSafeArea: true,
+            showDragHandle: true,
+            builder: (_) =>
+                DoseSheet(point: p, band: band, samples: samples, now: now),
           );
           return;
         }
@@ -2032,6 +2085,7 @@ class _ShelterMapState extends State<ShelterMap> {
   }
 
   void setRadiationVisible(bool value) {
+    if (!value) _updatePulse(false);
     setState(() {
       showRadiation = value;
       if (!value) legendRadiationVisible = false;
@@ -2551,9 +2605,8 @@ class _ShelterMapState extends State<ShelterMap> {
           Text(
             currentRadiation == null
                 ? message
-                : RadiationData.parse(
-                    currentRadiation,
-                  ).measurementText(DateTime.now(), currentRadiationOnline),
+                : RadiationData.parse(currentRadiation)
+                      .measurementText(DateTime.now(), currentRadiationOnline),
           ),
           const Text(
             'Komunikaty PAA znajdziesz w zakładce Alerty. Brak punktów na mapie nie pozwala ocenić sytuacji radiacyjnej.',

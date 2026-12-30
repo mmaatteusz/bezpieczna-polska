@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:bezpieczna_polska/dose_history.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -27,13 +29,54 @@ Map<String, dynamic> radiation(DateTime now) => {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime.utc(2026, 9, 21, 12);
-  test('PAA dose bands use inclusive lower bounds in both units', () {
+  test('24h history merges cached samples and authoritative corrections', () {
+    final now = DateTime.utc(2026, 12, 30, 12);
+    final end = now.millisecondsSinceEpoch;
+    final p = {
+      'stationId': 'a',
+      'latitude': 52.0,
+      'longitude': 18.0,
+      'unit': 'nSv/h',
+      'value': 300,
+      'measuredAt': now.toIso8601String(),
+    };
+    final before = {
+      ...p,
+      'measuredAt': now.subtract(const Duration(hours: 1)).toIso8601String(),
+      'value': 100,
+    };
+    final cached = mergeDoseCache([before], null, now);
+    final data = readDoseCache(mergeDoseCache([p], cached, now));
+    final samples = doseHistory(
+      {
+        ...p,
+        'history': [
+          [end - 86400001, 0.2],
+          [end - 86400000, 0.09],
+          [end - 3600000, 0.11],
+          [end + 1, 0.35],
+        ],
+      },
+      now,
+      data[stationKey(p)],
+    );
+    expect(samples.map((e) => e.$2), [0.09, 0.11, 0.3]);
+    expect(doseHistory(before, now.add(const Duration(hours: 24))), isEmpty);
+  });
+  test('PAA dose bands respect verification threshold in both units', () {
     final bands = DoseBand.values.where((b) => b != DoseBand.stale).toList();
     const limits = [0, 100, 200, 300, 500, 2000];
     expect(bands.length, limits.length);
     expect(DoseBand.forReading(0.084, 'µSv/h'), DoseBand.green);
     for (var i = 0; i < limits.length; i++) {
       final n = limits[i];
+      if (n == 300) {
+        expect(DoseBand.forReading(300, 'nSv/h'), DoseBand.yellow);
+        expect(DoseBand.forReading(0.300, 'µSv/h').verify, isFalse);
+        expect(DoseBand.forReading(0.30001, 'µSv/h'), DoseBand.orange);
+        expect(DoseBand.forReading(301, 'nSv/h').verify, isTrue);
+        continue;
+      }
       expect(DoseBand.forReading(n, 'nSv/h'), bands[i]);
       expect(DoseBand.forReading(n / 1000, 'µSv/h'), bands[i]);
       if (i > 0) {
@@ -90,7 +133,7 @@ void main() {
       ],
     };
     final data = RadiationData.parse(payload(p));
-    expect(data.stationBand(p, now, true), DoseBand.turquoise);
+    expect(data.stationBand(p, now, true), DoseBand.lightGreen);
     expect(data.stationBand(p, now, false), DoseBand.stale);
     expect(
       data.stationBand({...p, 'freshness': 'STALE'}, now, true),
@@ -164,9 +207,8 @@ void main() {
       final restarted = DataRepository(prefs, buildApi: 'https://example.org');
       final cached = restarted.cached('04')!;
       expect(
-        RadiationData.parse(
-          cached.data['radiation'],
-        ).communicationText(now, false),
+        RadiationData.parse(cached.data['radiation'])
+            .communicationText(now, false),
         contains('STALE'),
       );
       expect(restarted.cached('02'), isNull);
