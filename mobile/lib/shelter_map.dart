@@ -58,9 +58,33 @@ class _MapLegend extends StatelessWidget {
           label: 'Obserwowane miejsca',
         ),
       if (showRadiation)
-        const _MapLegendItem(
-          color: Color(0xff7563b8),
-          label: 'Pomiary promieniowania PAA',
+        SizedBox(
+          width: double.infinity,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'PAA • Moc dawki (µSv/h)',
+                style: Theme.of(context).textTheme.labelMedium,
+              ),
+              const SizedBox(height: 4),
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 12,
+                runSpacing: 4,
+                children: [
+                  for (final band in DoseBand.values)
+                    _MapLegendItem(color: band.color, label: band.label),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Kolory pokazują wyniki pomiarów, nie poziomy alarmowe.',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
         ),
     ];
     if (items.isEmpty) return const SizedBox.shrink();
@@ -647,6 +671,11 @@ class _ShelterMapState extends State<ShelterMap> {
       if (!mounted || !widget.active) return;
       setState(() {});
       if (showRadiation) {
+        final c = controller;
+        final bbox = visibleLegendBbox;
+        if (ready && c != null && bbox != null && !loading) {
+          unawaited(renderRadiation(c, bbox).catchError((Object _) {}));
+        }
         unawaited(refreshRadiationSnapshot());
       }
       unawaited(syncContextLayers());
@@ -885,7 +914,15 @@ class _ShelterMapState extends State<ShelterMap> {
       await c.addCircleLayer(
         'radiation',
         'radiation-points',
-        const CircleLayerProperties(circleColor: '#7563b8', circleRadius: 7),
+        const CircleLayerProperties(
+          circleColor: [
+            'to-color',
+            ['get', 'doseColor'],
+          ],
+          circleRadius: 7,
+          circleStrokeColor: '#182631',
+          circleStrokeWidth: 1.5,
+        ),
       );
       await c.addSource('shelters', GeojsonSourceProperties(data: empty));
       // Shelter circles and cluster counts are rendered through MapLibre
@@ -1313,6 +1350,60 @@ class _ShelterMapState extends State<ShelterMap> {
     await refreshGpsInterferenceForCurrentViewport();
   }
 
+  Future<void> renderRadiation(
+    MapLibreMapController c,
+    List<double> bbox,
+  ) async {
+    final [west, south, east, north] = bbox;
+    if (showRadiation) {
+      try {
+        final data = currentRadiation == null
+            ? null
+            : RadiationData.parse(currentRadiation);
+        final now = DateTime.now();
+        final online = currentRadiationOnline;
+        final items = (data?.data['measurements'] as List? ?? []).cast<Map>();
+        final visible = items
+            .where(
+              (p) =>
+                  p['latitude'] is num &&
+                  p['longitude'] is num &&
+                  p['longitude'] >= west &&
+                  p['longitude'] <= east &&
+                  p['latitude'] >= south &&
+                  p['latitude'] <= north,
+            )
+            .toList();
+        await c.setGeoJsonSource('radiation', {
+          'type': 'FeatureCollection',
+          'features': visible
+              .map(
+                (p) => {
+                  'type': 'Feature',
+                  'geometry': {
+                    'type': 'Point',
+                    'coordinates': [p['longitude'], p['latitude']],
+                  },
+                  'properties': {
+                    ...Map<String, dynamic>.from(p),
+                    'doseColor': data!.stationBand(p, now, online).hex,
+                  },
+                },
+              )
+              .toList(),
+        });
+        updateMapLegend(bbox, radiationVisible: visible.isNotEmpty);
+      } catch (_) {
+        // A broken PAA payload must never break shelters/events on the map.
+        await c.setGeoJsonSource('radiation', empty);
+        updateMapLegend(bbox, radiationVisible: false);
+      }
+    } else {
+      await c.setGeoJsonSource('radiation', empty);
+      updateMapLegend(bbox, radiationVisible: false);
+    }
+  }
+
   Future<void> refresh() async {
     final c = controller;
     if (!widget.active || !ready || c == null || widget.ukraine) return;
@@ -1335,48 +1426,7 @@ class _ShelterMapState extends State<ShelterMap> {
       if (showGpsInterference) {
         unawaited(refreshGpsInterferenceForBounds([west, south, east, north]));
       }
-      if (showRadiation) {
-        try {
-          final data = currentRadiation == null
-              ? null
-              : RadiationData.parse(currentRadiation);
-          final items = (data?.data['measurements'] as List? ?? []).cast<Map>();
-          final visible = items
-              .where(
-                (p) =>
-                    p['latitude'] is num &&
-                    p['longitude'] is num &&
-                    p['longitude'] >= west &&
-                    p['longitude'] <= east &&
-                    p['latitude'] >= south &&
-                    p['latitude'] <= north,
-              )
-              .toList();
-          await c.setGeoJsonSource('radiation', {
-            'type': 'FeatureCollection',
-            'features': visible
-                .map(
-                  (p) => {
-                    'type': 'Feature',
-                    'geometry': {
-                      'type': 'Point',
-                      'coordinates': [p['longitude'], p['latitude']],
-                    },
-                    'properties': Map<String, dynamic>.from(p),
-                  },
-                )
-                .toList(),
-          });
-          updateMapLegend(bbox, radiationVisible: visible.isNotEmpty);
-        } catch (_) {
-          // A broken PAA payload must never break shelters/events on the map.
-          await c.setGeoJsonSource('radiation', empty);
-          updateMapLegend(bbox, radiationVisible: false);
-        }
-      } else {
-        await c.setGeoJsonSource('radiation', empty);
-        updateMapLegend(bbox, radiationVisible: false);
-      }
+      await renderRadiation(c, bbox);
       if (!mounted || current != ticket) return;
       final zoom = (c.cameraPosition?.zoom ?? 5).clamp(0, 22).toDouble();
       shelterZoomVisible = mapShowsShelters(zoom);
@@ -1610,13 +1660,21 @@ class _ShelterMapState extends State<ShelterMap> {
           final data = currentRadiation == null
               ? null
               : RadiationData.parse(currentRadiation);
+          final band = data?.stationBand(
+            p,
+            DateTime.now(),
+            currentRadiationOnline,
+          );
+          final status = band == null || band == DoseBand.stale
+              ? 'Brak aktualnego pomiaru • ostatni zapis'
+              : 'Przedział: ${band.label} µSv/h';
           await showModalBottomSheet<void>(
             context: context,
             builder: (_) => SafeArea(
               child: Padding(
                 padding: const EdgeInsets.all(20),
                 child: Text(
-                  '${p['name']}\n${p['value']} ${p['unit']}\nPomiar: ${stamp(p['measuredAt'])}\n${data?.measurementText(DateTime.now(), currentRadiationOnline) ?? 'STALE'}\nPomiar nie jest alarmem.',
+                  '${p['name']}\n${p['value'].toString().replaceAll('.', ',')} ${p['unit']}\nPomiar: ${stamp(p['measuredAt'])}\n$status\nPomiar nie jest alarmem.',
                 ),
               ),
             ),

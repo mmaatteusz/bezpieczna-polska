@@ -27,6 +27,21 @@ Map<String, dynamic> radiation(DateTime now) => {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime.utc(2026, 9, 21, 12);
+  test('PAA dose bands use inclusive lower bounds in both units', () {
+    final bands = DoseBand.values.where((b) => b != DoseBand.stale).toList();
+    const limits = [0, 100, 200, 300, 500, 2000];
+    expect(bands.length, limits.length);
+    expect(DoseBand.forReading(0.084, 'µSv/h'), DoseBand.green);
+    for (var i = 0; i < limits.length; i++) {
+      final n = limits[i];
+      expect(DoseBand.forReading(n, 'nSv/h'), bands[i]);
+      expect(DoseBand.forReading(n / 1000, 'µSv/h'), bands[i]);
+      if (i > 0) {
+        expect(DoseBand.forReading(n - 1, 'nSv/h'), bands[i - 1]);
+      }
+    }
+    expect(DoseBand.forReading(1000, 'µSv/h'), DoseBand.purple);
+  });
   test('PAA no-message differs from unavailable and never confirms safety', () {
     final data = RadiationData.parse(radiation(now));
     expect(data.communicationText(now, true), contains('w pobranym zakresie'));
@@ -75,6 +90,16 @@ void main() {
       ],
     };
     final data = RadiationData.parse(payload(p));
+    expect(data.stationBand(p, now, true), DoseBand.turquoise);
+    expect(data.stationBand(p, now, false), DoseBand.stale);
+    expect(
+      data.stationBand({...p, 'freshness': 'STALE'}, now, true),
+      DoseBand.stale,
+    );
+    expect(
+      data.stationBand(p, now.add(const Duration(hours: 3)), true),
+      DoseBand.stale,
+    );
     expect(data.measurementText(now, true), 'Dane pomiarowe aktualne');
     expect(data.measurementText(now, false), contains('STALE'));
     expect(
