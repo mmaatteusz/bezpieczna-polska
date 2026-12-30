@@ -1,6 +1,7 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./
+COPY scripts/cheerio-compat.mjs ./scripts/
 RUN npm ci
 COPY tsconfig.json ./
 COPY src ./src
