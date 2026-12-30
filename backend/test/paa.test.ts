@@ -159,3 +159,9 @@ test('PAA stores distinct previous readings for 24 hours in µSv/h',async()=>{
   assert.equal((await store.events()).length,0);
  }finally{await store.db.close();}
 });
+
+test('PAA image-only holiday card does not block the warning feed',()=>{
+ const card=(title:string)=>`<main><article><h2>${title}</h2><p class="event-date">20.09.2026</p><img alt="kartka"></article></main>`;
+ assert.equal(parsePaaArticle(card('Wesołych Świąt Bożego Narodzenia życzy PAA!'),url,now),null);
+ assert.throws(()=>parsePaaArticle(card('Komunikat PAA'),url,now),/PAA_ARTICLE_CONTRACT_CHANGED/);
+});
